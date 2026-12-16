@@ -1,34 +1,21 @@
-import {resolve} from 'path';
+import {fileURLToPath} from 'node:url';
 import react from '@vitejs/plugin-react';
 import dts from 'vite-plugin-dts';
 import {defineConfig} from 'vite';
-
-const packageJSON = require('./package.json');
+import packageJSON from './package.json';
 
 export default defineConfig({
-  plugins: [dts({rollupTypes: true}), react()],
+  plugins: [dts({rollupTypes: true, include: ['lib'], entryRoot: 'lib'}), react()],
   build: {
     sourcemap: true,
     lib: {
-      entry: resolve(__dirname, 'lib/index.ts'),
-      name: packageJSON.name,
-      formats: ['cjs', 'es'],
+      entry: fileURLToPath(new URL('lib/index.ts', import.meta.url)),
+      fileName: packageJSON.name,
+      formats: ['cjs', 'es']
     },
     outDir: 'build',
     rollupOptions: {
-      external: [
-        'react',
-        'react-dom',
-        'react/jsx-runtime',
-        ...Object.keys(packageJSON.dependencies),
-        ...Object.keys(packageJSON.peerDependencies),
-      ],
-      output: {
-        globals: {
-          react: 'React',
-          'react-dom': 'ReactDOM'
-        }
-      }
+      external: [...Object.keys(packageJSON.dependencies), ...Object.keys(packageJSON.peerDependencies)]
     }
   }
 });

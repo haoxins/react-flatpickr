@@ -1,16 +1,17 @@
 {
   "compilerOptions": {
-    "target": "ESNext",
-    "module": "CommonJS",
-    "esModuleInterop": true,
-    "forceConsistentCasingInFileNames": true,
-    "strict": true,
-    "skipLibCheck": false,
+    "target": "ES2020",
+    "lib": ["ES2020", "DOM", "DOM.Iterable"],
+    "module": "ESNext",
+    "moduleResolution": "bundler",
     "jsx": "react-jsx",
-    "declaration": true,
-    "outDir": "build",
-    "types": ["vite/client", "node", "react"]
+    "strict": true,
+    "esModuleInterop": true,
+    "isolatedModules": true,
+    "forceConsistentCasingInFileNames": true,
+    "skipLibCheck": false,
+    "noEmit": true,
+    "types": ["node", "vite/client"]
   },
-  "include": ["lib/**/*"],
-  "exclude": ["node_modules", "*.json", "example/**/*", "types/**/*"]
+  "include": ["lib", "test", "example", "vite.config.ts"]
 }

@@ -1,154 +1,209 @@
-import React, {useEffect, useRef, FC, useMemo, useCallback, useImperativeHandle, ChangeEventHandler} from 'react';
-import flatpickr from 'flatpickr';
-import {Options, DateOption, Plugin, ParsedOptions} from 'flatpickr/dist/types/options';
-import {DateTimePickerProps} from '../types/react-flatpickr';
-import type {OptionsType} from '../types/react-flatpickr';
+import {createElement, forwardRef, useCallback, useEffect, useImperativeHandle, useLayoutEffect, useRef} from 'react';
+import flatpickrModule from 'flatpickr';
+import {
+  HOOKS,
+  PROP_HOOKS,
+  delegateFunctions,
+  diffOptions,
+  getHandlers,
+  hasDates,
+  isDelegated,
+  isEqual,
+  isSelected,
+  withoutHooks
+} from './options';
+import type {DateTimePickerHandle, DateTimePickerProps, InputProps, OptionsType} from './types';
 
-const callbacks = ['onCreate', 'onDestroy'] as const;
-const hooks = [
-  'onChange',
-  'onOpen',
-  'onClose',
-  'onMonthChange',
-  'onYearChange',
-  'onReady',
-  'onValueUpdate',
-  'onDayCreate'
-] as const;
+type Instance = flatpickrModule.Instance;
+type Hook = flatpickrModule.Options.Hook;
+type DateValue = flatpickrModule.Options.DateOption | flatpickrModule.Options.DateOption[];
 
-const mergeHooks = (inputOptions: flatpickr.Options.Options, props: DateTimePickerProps): OptionsType => {
-  hooks.forEach((hook: string) => {
-    const hookFn = props[hook as keyof DateTimePickerProps];
-    const existingHookFn = inputOptions[hook as keyof Options];
-    if (hookFn) {
-      if (existingHookFn && !Array.isArray(existingHookFn)) {
-        (inputOptions as any)[hook] = [(inputOptions as any)[hook]];
-      } else if (!(inputOptions as any)[hook]) {
-        (inputOptions as any)[hook] = [];
-      }
+// flatpickr is published as a UMD bundle. Depending on how the consumer's bundler treats it, the
+// factory is either the module itself or its `default` export.
+const flatpickr: typeof flatpickrModule =
+  (flatpickrModule as unknown as {default?: typeof flatpickrModule})?.default ?? flatpickrModule;
 
-      const propHook = Array.isArray(hookFn) ? hookFn : [hookFn];
-      if ((inputOptions as any)[hook].length === 0) {
-        (inputOptions as any)[hook] = propHook;
-      } else {
-        (inputOptions as any)[hook].push(...propHook);
-      }
-    }
-  });
+// flatpickr writes the text of the input, so it is synced before the browser paints. On the server
+// there is nothing to sync, and `useLayoutEffect` warns there before React 19.
+const useIsomorphicLayoutEffect = typeof window === 'undefined' ? useEffect : useLayoutEffect;
 
-  hooks.forEach((hook) => {
-    delete (props as any)[hook];
-  });
-  callbacks.forEach((callback) => {
-    delete (props as any)[callback];
-  });
+/** Props that configure the component rather than the rendered input. */
+const COMPONENT_PROPS: readonly string[] = [
+  'children',
+  'defaultValue',
+  'onCreate',
+  'onDestroy',
+  'options',
+  'ref',
+  'render',
+  'value',
+  ...PROP_HOOKS
+];
 
-  return inputOptions;
+const getInputProps = (props: DateTimePickerProps): InputProps => {
+  const inputProps: Record<string, unknown> = {...props};
+  COMPONENT_PROPS.forEach((name) => delete inputProps[name]);
+  return inputProps;
 };
 
-export const DateTimePicker: FC<DateTimePickerProps> = (defaultProps) => {
-  const props = useMemo(() => ({...defaultProps}), [defaultProps]);
-  const {defaultValue, options = {}, value, children, render, onCreate, onDestroy} = props;
-  const mergedOptions = useMemo(() => mergeHooks(options, props), [options, props]);
+/**
+ * Restores what flatpickr set up on the input and React may have overwritten or does not know of:
+ * its class names, and the attributes it copied to the alternate input.
+ */
+const syncInput = (instance: Instance) => {
+  const {input, altInput} = instance;
+  input.classList.add('flatpickr-input');
+  if (instance.isOpen) instance._input.classList.add('active');
+
+  if (altInput) {
+    altInput.placeholder = input.placeholder;
+    altInput.disabled = input.disabled;
+    altInput.required = input.required;
+  }
+};
+
+// createElement rather than JSX: the JSX runtime cannot be imported from native ES modules in
+// React 16 and 17.
+export const DateTimePicker = forwardRef<DateTimePickerHandle | undefined, DateTimePickerProps>((props, ref) => {
+  const {defaultValue, value, options, children, render} = props;
+
   const nodeRef = useRef<HTMLElement | null>(null);
-  const flatpickrRef = useRef<flatpickr.Instance>(undefined);
+  const instanceRef = useRef<Instance | undefined>(undefined);
+  // The props of the last committed render. Hooks and function options read from here, so flatpickr
+  // always calls the current ones without having to be told that they changed.
+  const propsRef = useRef(props);
+  // The selection of a destroyed instance, handed to its replacement.
+  const selectionRef = useRef<Date[] | undefined>(undefined);
+  // The text of the input while options are being applied, to tell whether that changed it.
+  const textBeforeSetRef = useRef<string | null>(null);
 
   useImperativeHandle(
-    defaultProps.ref,
-    () => {
-      return {
-        get flatpickr() {
-          return flatpickrRef.current;
-        }
-      };
-    },
+    ref,
+    () => ({
+      get flatpickr() {
+        return instanceRef.current;
+      }
+    }),
     []
   );
 
-  useEffect(() => {
-    const createFlatpickrInstance = () => {
-      mergedOptions.onClose =
-        mergedOptions.onClose ||
-        (() => {
-          if (nodeRef.current?.blur) nodeRef.current.blur();
-        });
+  /** Makes option values safe to hand to flatpickr once, see `delegateFunctions`. */
+  const delegate = useCallback((options: Record<string, unknown>) => {
+    const result: Record<string, unknown> = {};
+    for (const [key, option] of Object.entries(options)) {
+      result[key] = isDelegated(key)
+        ? delegateFunctions(option, () => (propsRef.current.options as Record<string, unknown> | undefined)?.[key])
+        : option;
+    }
+    return result;
+  }, []);
 
-      // @ts-expect-error for some reason the default import isnt working correctly
-      flatpickrRef.current = (flatpickr?.default || flatpickr)(nodeRef.current as HTMLElement, mergedOptions);
+  const destroy = useCallback(() => {
+    const instance = instanceRef.current;
+    if (!instance) return;
 
-      onCreate?.(flatpickrRef.current);
-    };
+    propsRef.current.onDestroy?.(instance);
+    selectionRef.current = [...instance.selectedDates];
+    instance.destroy();
+    instanceRef.current = undefined;
+  }, []);
 
-    const destroyFlatpickrInstance = () => {
-      onDestroy?.(flatpickrRef.current);
-      if (flatpickrRef.current) {
-        flatpickrRef.current.destroy();
-      }
-      flatpickrRef.current = undefined;
-    };
+  const create = useCallback(() => {
+    const node = nodeRef.current;
+    if (!node) return;
 
-    createFlatpickrInstance();
+    const {options, value, onCreate} = propsRef.current;
+    const config = delegate(withoutHooks(options));
 
-    return () => {
-      destroyFlatpickrInstance();
-    };
-  }, [mergedOptions, onCreate, onDestroy]);
+    HOOKS.forEach((hook) => {
+      config[hook] = function (this: Instance, ...[selectedDates, dateStr, ...args]: Parameters<Hook>) {
+        // Applying options always makes flatpickr report a value update, even when the text is
+        // what it was. Passing that on would let an `onValueUpdate` that sets state loop.
+        if (hook === 'onValueUpdate' && dateStr === textBeforeSetRef.current) return;
 
-  useEffect(() => {
-    if (flatpickrRef.current) {
-      const optionsKeys = Object.getOwnPropertyNames(mergedOptions);
-      for (let index = optionsKeys.length - 1; index >= 0; index--) {
-        const key = optionsKeys[index];
-        let optionValue = mergedOptions[key as keyof OptionsType];
+        const handlers = getHandlers(propsRef.current, hook);
+        if (hook === 'onClose' && handlers.length === 0) nodeRef.current?.blur?.();
+        if (handlers.length === 0) return;
 
-        if (optionValue?.toString() !== flatpickrRef.current.config[key as keyof ParsedOptions]?.toString()) {
-          if (hooks.includes(key as any) && !Array.isArray(optionValue)) {
-            optionValue = [optionValue] as unknown as Plugin;
-          }
+        // flatpickr changes the time of a selected date by mutating it. Handlers get copies, so a
+        // date they keep (in React state, say) is a new value for every change. `selectedDates` is
+        // not set yet while the config is being parsed.
+        const dates = selectedDates?.map((date) => new Date(date.getTime()));
+        handlers.forEach((handler) => handler.call(this, dates, dateStr, ...args));
+      };
+    });
 
-          flatpickrRef.current.set(key as any, optionValue);
-        }
-      }
+    // Passing the date as `defaultDate` stops flatpickr from parsing whatever text is in the input,
+    // which may have been formatted by a previous instance.
+    const isMultiple = options?.mode === 'multiple' || options?.mode === 'range';
+    const previousSelection = isMultiple ? selectionRef.current : selectionRef.current?.slice(0, 1);
+    const initialDate = value === undefined ? previousSelection : value;
+    if (hasDates(initialDate)) config.defaultDate = initialDate;
 
-      if (value !== undefined && value !== flatpickrRef.current.input.value) {
-        flatpickrRef.current.setDate(value as DateOption | DateOption[], false);
+    const instance = flatpickr(node, config as OptionsType);
+    instanceRef.current = instance;
+
+    // An empty value wins over text that is already in the input.
+    if (value !== undefined && !hasDates(value) && !isSelected(instance, value)) instance.clear(false);
+
+    onCreate?.(instance);
+  }, [delegate]);
+
+  // Runs after every render, like `componentDidUpdate`: it creates the instance on mount and
+  // afterwards applies whatever changed in the props to it.
+  useIsomorphicLayoutEffect(() => {
+    const previous = propsRef.current;
+    propsRef.current = props;
+
+    const instance = instanceRef.current;
+    if (!instance) {
+      create();
+      return;
+    }
+
+    const diff = diffOptions(previous.options, props.options);
+    if (diff.recreate || instance.element !== nodeRef.current) {
+      destroy();
+      create();
+      return;
+    }
+
+    syncInput(instance);
+
+    // Options go first: the value may only be valid with them, e.g. a new `minDate`.
+    const optionsChanged = Object.keys(diff.changes).length > 0;
+    if (optionsChanged) {
+      textBeforeSetRef.current = instance.input.value;
+      try {
+        instance.set(delegate(diff.changes) as OptionsType);
+      } finally {
+        textBeforeSetRef.current = null;
       }
     }
-  }, [mergedOptions, value]);
 
-  const handleNodeChange = useCallback((node: HTMLElement | null) => {
+    // The value is only applied when it changes, not on every render: flatpickr reports a change
+    // before the parent has stored it, and in range mode after the first of the two dates.
+    const {value} = props;
+    const valueChanged = !isEqual(previous.value, value);
+    if (value !== undefined && (valueChanged || optionsChanged) && !isSelected(instance, value)) {
+      instance.setDate(value as DateValue, false);
+    }
+  });
+
+  useIsomorphicLayoutEffect(() => destroy, [destroy]);
+
+  const setNode = useCallback((node: HTMLElement | null) => {
     nodeRef.current = node;
   }, []);
 
-  if (render) {
-    return render({...props, defaultValue, value}, handleNodeChange);
-  }
+  const inputProps = getInputProps(props);
 
-  const onChange: ChangeEventHandler<HTMLInputElement> = useCallback(
-    (e) => {
-      if (defaultProps && defaultProps.onChange) {
-        if (Array.isArray(defaultProps?.onChange)) {
-          defaultProps?.onChange?.forEach(() => [new Date(e.target.value)], value?.toString() || '');
-        } else if (typeof defaultProps.onChange === 'function') {
-          defaultProps?.onChange?.([new Date(e.target.value)], value?.toString() || '', flatpickrRef.current!);
-        }
-      }
-    },
-    [defaultProps, value]
-  );
+  if (render) return render({...inputProps, defaultValue, value}, setNode);
 
-  return options.wrap ? (
-    <div className="flatpickr" ref={handleNodeChange}>
-      {children}
-    </div>
-  ) : (
-    <input
-      // @ts-expect-error just allow all the passed props to be passed to the input
-      onChange={onChange}
-      {...props}
-      value={value?.toString()}
-      defaultValue={defaultValue}
-      ref={handleNodeChange}
-    />
-  );
-};
+  if (options?.wrap) return createElement('div', {className: 'flatpickr', ref: setNode}, children);
+
+  // The input is left uncontrolled on purpose: flatpickr owns its text.
+  return createElement('input', {...inputProps, defaultValue, ref: setNode});
+});
+
+DateTimePicker.displayName = 'DateTimePicker';

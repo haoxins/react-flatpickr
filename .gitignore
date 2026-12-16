@@ -6,5 +6,4 @@ coverage/
 build/
 .DS_Store
 .idea/
-tsconfig.tsbuildinfo
-**/*.js
+*.tsbuildinfo
