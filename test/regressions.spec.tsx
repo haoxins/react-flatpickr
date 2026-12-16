@@ -1012,4 +1012,27 @@ describe('review', () => {
     expect(onValueUpdate).toHaveBeenCalledTimes(1);
     expect(onValueUpdate.mock.calls[0][1]).toBe('07/06/2020');
   });
+
+  it('does not call the hooks of a plugin again when it reports a held value update', () => {
+    const ref = createRef<DateTimePickerHandle>();
+    const fromPlugin = jest.fn();
+    const fromProp = jest.fn();
+    const plugin: Plugin = (instance) => {
+      instance.config.onValueUpdate.push(fromPlugin);
+      return {};
+    };
+    const plugins = [plugin];
+    const element = (dateFormat: string) => (
+      <DateTimePicker ref={ref} value={new Date(2020, 5, 7)} onValueUpdate={fromProp} options={{dateFormat, plugins}} />
+    );
+    const {rerender} = render(element('m/d/Y'));
+    fromPlugin.mockClear();
+    fromProp.mockClear();
+
+    rerender(element('d/m/Y'));
+
+    expect(instanceOf(ref).input.value).toBe('07/06/2020');
+    expect(fromProp).toHaveBeenCalledTimes(1);
+    expect(fromPlugin).toHaveBeenCalledTimes(1);
+  });
 });

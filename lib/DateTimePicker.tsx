@@ -115,6 +115,8 @@ export const DateTimePicker = forwardRef<DateTimePickerHandle | undefined, DateT
   // Set while a render is being applied to the instance: the text of the input before that, and
   // whether flatpickr reported a value update meanwhile.
   const reconcilingRef = useRef<{text: string; updated: boolean} | null>(null);
+  // The delegate this component gave flatpickr for `onValueUpdate`, to report a held update with.
+  const reportValueUpdateRef = useRef<Hook | undefined>(undefined);
   // Whether the days of a closed calendar are out of date and need redrawing when it opens.
   const staleDaysRef = useRef(false);
   // Which dates of the controlled value the rules allowed when it was last looked at.
@@ -208,6 +210,7 @@ export const DateTimePicker = forwardRef<DateTimePickerHandle | undefined, DateT
       config.defaultDate = dates.map((date) => (typeof date === 'number' ? new Date(date) : date));
     }
 
+    reportValueUpdateRef.current = config.onValueUpdate as Hook;
     const instance = flatpickr(node, config as OptionsType);
     instanceRef.current = instance;
 
@@ -310,8 +313,8 @@ export const DateTimePicker = forwardRef<DateTimePickerHandle | undefined, DateT
     }
 
     if (reconciling.updated && (reformatted || instance.input.value !== reconciling.text)) {
-      const report = instance.config.onValueUpdate;
-      report.forEach((hook) => hook.call(instance, instance.selectedDates, instance.input.value, instance));
+      // Only to the handlers of this component: flatpickr has already called those of plugins.
+      reportValueUpdateRef.current?.call(instance, instance.selectedDates, instance.input.value, instance);
     }
   });
 
