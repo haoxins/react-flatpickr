@@ -989,4 +989,27 @@ describe('review', () => {
     expect(setDate).not.toHaveBeenCalled();
     expect(instance.input.value).toBe('07/06/2020');
   });
+
+  it('reports a value update once, with the final text, when options and value are reconciled', () => {
+    const ref = createRef<DateTimePickerHandle>();
+    const onValueUpdate = jest.fn();
+    const element = (dateFormat: string, value: string | Date) => (
+      <DateTimePicker ref={ref} value={value} onValueUpdate={onValueUpdate} options={{dateFormat}} />
+    );
+    const {rerender} = render(element('d/m/Y', '01/02/2020'));
+    onValueUpdate.mockClear();
+
+    // The text reads the same in the new format, so nothing changed for a handler to hear about.
+    rerender(element('m/d/Y', '01/02/2020'));
+    expect(instanceOf(ref).input.value).toBe('01/02/2020');
+    expect(onValueUpdate).not.toHaveBeenCalled();
+
+    // A date keeps its day, so its text does change: reported once, as it ends up.
+    const date = new Date(2020, 5, 7);
+    rerender(element('m/d/Y', date));
+    onValueUpdate.mockClear();
+    rerender(element('d/m/Y', date));
+    expect(onValueUpdate).toHaveBeenCalledTimes(1);
+    expect(onValueUpdate.mock.calls[0][1]).toBe('07/06/2020');
+  });
 });

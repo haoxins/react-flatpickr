@@ -112,8 +112,9 @@ export const DateTimePicker = forwardRef<DateTimePickerHandle | undefined, DateT
   const propsRef = useRef(props);
   // The selection of a destroyed instance, handed to its replacement.
   const selectionRef = useRef<Date[] | undefined>(undefined);
-  // The text of the input while options are being applied, to tell whether that changed it.
-  const textBeforeSetRef = useRef<string | null>(null);
+  // Set while a render is being applied to the instance: the text of the input before that, and
+  // whether flatpickr reported a value update meanwhile.
+  const reconcilingRef = useRef<{text: string; updated: boolean} | null>(null);
   // Whether the days of a closed calendar are out of date and need redrawing when it opens.
   const staleDaysRef = useRef(false);
   // Which dates of the controlled value the rules allowed when it was last looked at.
@@ -161,8 +162,13 @@ export const DateTimePicker = forwardRef<DateTimePickerHandle | undefined, DateT
     HOOKS.forEach((hook) => {
       config[hook] = function (this: Instance, ...[selectedDates, dateStr, ...args]: Parameters<Hook>) {
         // Applying options always makes flatpickr report a value update, even when the text is
-        // what it was. Passing that on would let an `onValueUpdate` that sets state loop.
-        if (hook === 'onValueUpdate' && dateStr === textBeforeSetRef.current) return;
+        // what it was, or is about to be put back by the value. Those are held back, and one is
+        // reported afterwards if the text did change. Passing each on would also let an
+        // `onValueUpdate` that sets state loop.
+        if (hook === 'onValueUpdate' && reconcilingRef.current) {
+          reconcilingRef.current.updated = true;
+          return;
+        }
 
         if (hook === 'onOpen' && staleDaysRef.current) {
           staleDaysRef.current = false;
@@ -244,58 +250,68 @@ export const DateTimePicker = forwardRef<DateTimePickerHandle | undefined, DateT
 
     syncInputs(instance, previous, props);
 
-    // Options go first: the value may only be valid with them, e.g. a new `minDate`.
-    if (optionsChanged) {
-      textBeforeSetRef.current = instance.input.value;
-      try {
-        instance.set(delegate(diff.changes) as OptionsType);
-      } finally {
-        textBeforeSetRef.current = null;
+    // Whether a new `formatDate` rewrote the text. Comparing texts cannot tell for an input that
+    // flatpickr has hidden, which was just rewritten above.
+    let reformatted = false;
+    const reconciling = {text: instance.input.value, updated: false};
+    reconcilingRef.current = reconciling;
+    try {
+      // Options go first: the value may only be valid with them, e.g. a new `minDate`.
+      if (optionsChanged) instance.set(delegate(diff.changes) as OptionsType);
+
+      // A new rule function or day decorator only shows once the days are drawn again. `set` has just
+      // done that; otherwise do it now if they are on screen, or else when the calendar opens.
+      const dayHandlersChanged = !isEqual(getHandlers(previous, 'onDayCreate'), getHandlers(props, 'onDayCreate'));
+      if ((diff.redraw || dayHandlersChanged) && !optionsChanged) {
+        if (instance.isOpen || instance.config.inline) instance.redraw();
+        else staleDaysRef.current = true;
       }
+
+      // A replaced `formatDate` is picked up the next time flatpickr writes the text. Write it now if
+      // the new function formats the selection differently, and only then: with an inline function
+      // this runs on every render, and must not overwrite what is being typed.
+      const formatBefore = previous.options?.formatDate;
+      const formatNow = props.options?.formatDate;
+      if (formatBefore && formatNow && formatBefore !== formatNow) {
+        // Only with the formats flatpickr itself asks for: a formatter need not know the others.
+        const {dateFormat, altFormat} = instance.config;
+        const formats = instance.altInput ? [dateFormat, altFormat] : [dateFormat];
+        const differs = formats.some(
+          (format) => getSelectionText(instance, format, formatBefore) !== getSelectionText(instance, format, formatNow)
+        );
+        if (differs) {
+          instance.updateValue();
+          reformatted = true;
+        }
+      }
+
+      // The value is applied when it changes, not on every render: flatpickr reports a change before
+      // the parent has stored it, and in range mode after the first of the two dates. It is applied
+      // again when the rules for what can be selected change, as it may have become valid or invalid.
+      // A replaced rule function counts as such a change only if it decides differently about the
+      // value: an inline one is new on every render.
+      const {value} = props;
+      const valueChanged = !isEqual(previous.value, value);
+      // Text is a different date in another format, so it is read again. A `Date` is not.
+      const reparse = diff.parsingChanged && hasText(value);
+      const rulesTouched = valueChanged || reparse || diff.rulesChanged || diff.ruleFunctionsChanged;
+      const validity = value !== undefined && rulesTouched ? getValidity(instance, value) : validityRef.current;
+      const validityChanged = !valueChanged && validity !== validityRef.current;
+      validityRef.current = validity;
+
+      if (
+        value !== undefined &&
+        (diff.rulesChanged || reparse || validityChanged || (valueChanged && !isSelected(instance, value)))
+      ) {
+        instance.setDate(value as DateValue, false);
+      }
+    } finally {
+      reconcilingRef.current = null;
     }
 
-    // A new rule function or day decorator only shows once the days are drawn again. `set` has just
-    // done that; otherwise do it now if they are on screen, or else when the calendar opens.
-    const dayHandlersChanged = !isEqual(getHandlers(previous, 'onDayCreate'), getHandlers(props, 'onDayCreate'));
-    if ((diff.redraw || dayHandlersChanged) && !optionsChanged) {
-      if (instance.isOpen || instance.config.inline) instance.redraw();
-      else staleDaysRef.current = true;
-    }
-
-    // A replaced `formatDate` is picked up the next time flatpickr writes the text. Write it now if
-    // the new function formats the selection differently, and only then: with an inline function
-    // this runs on every render, and must not overwrite what is being typed.
-    const formatBefore = previous.options?.formatDate;
-    const formatNow = props.options?.formatDate;
-    if (formatBefore && formatNow && formatBefore !== formatNow) {
-      // Only with the formats flatpickr itself asks for: a formatter need not know the others.
-      const {dateFormat, altFormat} = instance.config;
-      const formats = instance.altInput ? [dateFormat, altFormat] : [dateFormat];
-      const differs = formats.some(
-        (format) => getSelectionText(instance, format, formatBefore) !== getSelectionText(instance, format, formatNow)
-      );
-      if (differs) instance.updateValue();
-    }
-
-    // The value is applied when it changes, not on every render: flatpickr reports a change before
-    // the parent has stored it, and in range mode after the first of the two dates. It is applied
-    // again when the rules for what can be selected change, as it may have become valid or invalid.
-    // A replaced rule function counts as such a change only if it decides differently about the
-    // value: an inline one is new on every render.
-    const {value} = props;
-    const valueChanged = !isEqual(previous.value, value);
-    // Text is a different date in another format, so it is read again. A `Date` is not.
-    const reparse = diff.parsingChanged && hasText(value);
-    const rulesTouched = valueChanged || reparse || diff.rulesChanged || diff.ruleFunctionsChanged;
-    const validity = value !== undefined && rulesTouched ? getValidity(instance, value) : validityRef.current;
-    const validityChanged = !valueChanged && validity !== validityRef.current;
-    validityRef.current = validity;
-
-    if (
-      value !== undefined &&
-      (diff.rulesChanged || reparse || validityChanged || (valueChanged && !isSelected(instance, value)))
-    ) {
-      instance.setDate(value as DateValue, false);
+    if (reconciling.updated && (reformatted || instance.input.value !== reconciling.text)) {
+      const report = instance.config.onValueUpdate;
+      report.forEach((hook) => hook.call(instance, instance.selectedDates, instance.input.value, instance));
     }
   });
 
