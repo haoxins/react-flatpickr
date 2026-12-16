@@ -834,4 +834,104 @@ describe('review', () => {
     expect(instance.input.value).toBe('2021-03-04');
     expect(instance.altInput?.value).toBe('March 4, 2021');
   });
+
+  it('does not re-create the picker for data attributes that are not flatpickr options', () => {
+    const ref = createRef<DateTimePickerHandle>();
+    const onDestroy = jest.fn();
+    const {rerender} = render(<DateTimePicker ref={ref} onDestroy={onDestroy} data-testid="a" data-status="idle" />);
+    const instance = instanceOf(ref);
+    act(() => instance.open());
+
+    rerender(<DateTimePicker ref={ref} onDestroy={onDestroy} data-testid="b" data-status="busy" />);
+
+    expect(onDestroy).not.toHaveBeenCalled();
+    expect(instanceOf(ref)).toBe(instance);
+    expect(instance.isOpen).toBe(true);
+    expect(instance.input.getAttribute('data-testid')).toBe('b');
+  });
+
+  it('keeps a whole range when the mode comes from a data attribute or from the defaults', () => {
+    const range = ['2020-01-01', '2020-01-05'];
+    const selectedAfterRecreating = (props: {'data-mode'?: string}) => {
+      const ref = createRef<DateTimePickerHandle>();
+      const {rerender, unmount} = render(<DateTimePicker ref={ref} {...props} options={{weekNumbers: false}} />);
+      const instance = instanceOf(ref);
+      act(() => instance.setDate(range, true));
+
+      rerender(<DateTimePicker ref={ref} {...props} options={{weekNumbers: true}} />);
+      expect(instanceOf(ref)).not.toBe(instance);
+      const selected = instanceOf(ref).selectedDates.map((date) => instanceOf(ref).formatDate(date, 'Y-m-d'));
+      unmount();
+      return selected;
+    };
+
+    expect(selectedAfterRecreating({'data-mode': 'range'})).toEqual(range);
+
+    const defaults = flatpickr.defaultConfig;
+    flatpickr.setDefaults({mode: 'range'});
+    try {
+      expect(selectedAfterRecreating({})).toEqual(range);
+    } finally {
+      flatpickr.defaultConfig = defaults;
+    }
+  });
+
+  it('reads a string value holding a range or several dates when the picker is created', () => {
+    const range = createRef<DateTimePickerHandle>();
+    const multiple = createRef<DateTimePickerHandle>();
+    render(
+      <>
+        <DateTimePicker ref={range} value="2020-01-01 to 2020-01-05" options={{mode: 'range'}} />
+        <DateTimePicker ref={multiple} value="2020-01-01, 2020-01-03, 2020-01-07" options={{mode: 'multiple'}} />
+      </>
+    );
+
+    expect(instanceOf(range).selectedDates.map((date) => date.getDate())).toEqual([1, 5]);
+    expect(instanceOf(range).input.value).toBe('2020-01-01 to 2020-01-05');
+    expect(instanceOf(multiple).selectedDates.map((date) => date.getDate())).toEqual([1, 3, 7]);
+  });
+
+  it('applies the value again when a replaced rule function changes whether it can be selected', () => {
+    const ref = createRef<DateTimePickerHandle>();
+    const element = (blocked: number) => (
+      <DateTimePicker ref={ref} value="2020-01-05" options={{disable: [(date) => date.getDate() === blocked]}} />
+    );
+    const {rerender} = render(element(5));
+    const instance = instanceOf(ref);
+    expect(instance.selectedDates).toHaveLength(0);
+
+    rerender(element(6));
+    expect(instance.selectedDates.map((date) => date.getDate())).toEqual([5]);
+    expect(instance.input.value).toBe('2020-01-05');
+
+    rerender(element(5));
+    expect(instance.selectedDates).toHaveLength(0);
+    expect(instance.input.value).toBe('');
+    expect(instanceOf(ref)).toBe(instance);
+  });
+
+  it('keeps a half-picked range when a rule function is replaced without changing the value', () => {
+    const ref = createRef<DateTimePickerHandle>();
+    const element = (blocked: number) => (
+      <DateTimePicker
+        ref={ref}
+        value={['2020-01-01', '2020-01-05']}
+        options={{mode: 'range', disable: [(date) => date.getDate() === blocked]}}
+      />
+    );
+    const {rerender} = render(element(20));
+    const instance = instanceOf(ref);
+    expect(instance.selectedDates).toHaveLength(2);
+
+    // The first click of a new range, which the parent does not store.
+    act(() => instance.open());
+    const day = Array.from(instance.days.querySelectorAll<HTMLElement>('.flatpickr-day')).find(
+      (element) => element.textContent === '10' && !element.classList.contains('prevMonthDay')
+    ) as HTMLElement;
+    fireEvent.click(day);
+    rerender(element(20));
+    rerender(element(21));
+
+    expect(instance.selectedDates.map((date) => date.getDate())).toEqual([10]);
+  });
 });

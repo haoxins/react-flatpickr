@@ -149,7 +149,7 @@ export default function App() {
 
 The component creates one flatpickr instance and keeps it for as long as it is mounted. There is no need to memoize `options` or the event handlers.
 
-- Event handlers and functions inside `options`, such as `formatDate` or a `disable` rule, are looked up when flatpickr calls them, so the latest ones always run. When a `disable`, `enable` or `onDayCreate` function is replaced, the days are redrawn, and when a new `formatDate` formats the selection differently, the input text is rewritten.
+- Event handlers and functions inside `options`, such as `formatDate` or a `disable` rule, are looked up when flatpickr calls them, so the latest ones always run. When a `disable`, `enable` or `onDayCreate` function is replaced, the days are redrawn and a controlled `value` is applied again if the new rule decides differently about it, and when a new `formatDate` formats the selection differently, the input text is rewritten.
 - Changed options are applied to the instance with [`set`](https://flatpickr.js.org/instance-methods-properties-elements/). Options are compared by value, and dates to the minute, so inline objects, arrays and `new Date()` do not count as changes.
 - Options that flatpickr only reads when it is created, such as `mode`, `enableTime`, `inline`, `static`, `altInput`, `allowInput`, `locale` and `wrap`, replace the instance when they change. So does removing an option, or changing a `data-*` attribute that flatpickr reads as an option. A replaced instance keeps its selection, closes its calendar and calls `onDestroy` and `onCreate` again.
 - `plugins`, `defaultDate` and `now` are only read when the instance is created.

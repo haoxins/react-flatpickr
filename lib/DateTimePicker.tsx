@@ -7,9 +7,11 @@ import {
   diffOptions,
   getHandlers,
   getSelectionText,
+  getValidity,
   hasDates,
   isDelegated,
   isEqual,
+  isOptionAttribute,
   isSelected,
   toArray,
   withoutHooks
@@ -48,10 +50,11 @@ const getInputProps = (props: DateTimePickerProps): InputProps => {
   return inputProps;
 };
 
-const getDataAttributes = (props: DateTimePickerProps): Record<string, unknown> => {
+/** The data attributes that flatpickr reads options from. */
+const getOptionAttributes = (props: DateTimePickerProps): Record<string, unknown> => {
   const attributes: Record<string, unknown> = {};
   for (const [name, value] of Object.entries(props)) {
-    if (name.startsWith('data-')) attributes[name] = value;
+    if (isOptionAttribute(name)) attributes[name] = value;
   }
   return attributes;
 };
@@ -112,6 +115,8 @@ export const DateTimePicker = forwardRef<DateTimePickerHandle | undefined, DateT
   const textBeforeSetRef = useRef<string | null>(null);
   // Whether the days of a closed calendar are out of date and need redrawing when it opens.
   const staleDaysRef = useRef(false);
+  // Which dates of the controlled value the rules allowed when it was last looked at.
+  const validityRef = useRef('');
 
   useImperativeHandle(
     ref,
@@ -182,10 +187,15 @@ export const DateTimePicker = forwardRef<DateTimePickerHandle | undefined, DateT
     // A controlled value, or the selection of the instance this one replaces, goes in as
     // `defaultDate`. That overrides the option of that name, and stops flatpickr from parsing
     // whatever text is in the input, which may have been formatted by the previous instance.
-    const isMultiple = options?.mode === 'multiple' || options?.mode === 'range';
+    // The mode as flatpickr will work it out: from the options, a data attribute or the defaults.
+    const mode = options?.mode ?? node.dataset.mode ?? flatpickr.defaultConfig.mode;
+    const isMultiple = mode === 'multiple' || mode === 'range';
     const previousSelection = isMultiple ? selectionRef.current : selectionRef.current?.slice(0, 1);
     const initialDate = value === undefined ? previousSelection : value;
-    if (initialDate !== undefined) {
+    if (typeof initialDate === 'string' && initialDate !== '') {
+      // Left as it is: a string can hold a range or several dates, which flatpickr splits by mode.
+      config.defaultDate = initialDate;
+    } else if (initialDate !== undefined) {
       // flatpickr ignores a `defaultDate` that is falsy, which the timestamp 0 is.
       const dates = toArray(hasDates(initialDate) ? initialDate : []);
       config.defaultDate = dates.map((date) => (typeof date === 'number' ? new Date(date) : date));
@@ -197,6 +207,7 @@ export const DateTimePicker = forwardRef<DateTimePickerHandle | undefined, DateT
     // An empty value wins over text that is already in the input.
     if (value !== undefined && !hasDates(value) && !isSelected(instance, value)) instance.clear(false);
 
+    validityRef.current = getValidity(instance, value);
     onCreate?.(instance);
   }, [delegate]);
 
@@ -221,7 +232,7 @@ export const DateTimePicker = forwardRef<DateTimePickerHandle | undefined, DateT
       instance.element !== node ||
       !node.contains(instance.input) ||
       // flatpickr reads options from data attributes too, but only when it is created.
-      !isEqual(getDataAttributes(previous), getDataAttributes(props)) ||
+      !isEqual(getOptionAttributes(previous), getOptionAttributes(props)) ||
       // The native picker shown on mobile only gets its limits when it is created.
       (optionsChanged && instance.isMobile)
     ) {
@@ -266,9 +277,19 @@ export const DateTimePicker = forwardRef<DateTimePickerHandle | undefined, DateT
     // The value is applied when it changes, not on every render: flatpickr reports a change before
     // the parent has stored it, and in range mode after the first of the two dates. It is applied
     // again when the rules for what can be selected change, as it may have become valid or invalid.
+    // A replaced rule function counts as such a change only if it decides differently about the
+    // value: an inline one is new on every render.
     const {value} = props;
     const valueChanged = !isEqual(previous.value, value);
-    if (value !== undefined && (diff.rulesChanged || (valueChanged && !isSelected(instance, value)))) {
+    const rulesTouched = valueChanged || diff.rulesChanged || diff.ruleFunctionsChanged;
+    const validity = value !== undefined && rulesTouched ? getValidity(instance, value) : validityRef.current;
+    const validityChanged = !valueChanged && validity !== validityRef.current;
+    validityRef.current = validity;
+
+    if (
+      value !== undefined &&
+      (diff.rulesChanged || validityChanged || (valueChanged && !isSelected(instance, value)))
+    ) {
       instance.setDate(value as DateValue, false);
     }
   });

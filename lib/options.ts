@@ -63,6 +63,79 @@ const PARSING_OPTIONS: readonly string[] = ['dateFormat', 'altFormat'];
 /** Options that decide which dates can be selected. */
 const RULE_OPTIONS: readonly string[] = ['minDate', 'maxDate', 'enable', 'disable'];
 
+/** Options whose functions decide which dates can be selected. */
+const RULE_FUNCTION_OPTIONS: readonly string[] = ['enable', 'disable'];
+
+/** Every option of flatpickr. Each can also be given as a data attribute on the input. */
+const OPTION_NAMES: readonly string[] = [
+  ...HOOKS,
+  'allowInput',
+  'allowInvalidPreload',
+  'altFormat',
+  'altInput',
+  'altInputClass',
+  'animate',
+  'appendTo',
+  'ariaDateFormat',
+  'autoFillDefaultTime',
+  'clickOpens',
+  'closeOnSelect',
+  'conjunction',
+  'dateFormat',
+  'defaultDate',
+  'defaultHour',
+  'defaultMinute',
+  'defaultSeconds',
+  'disable',
+  'disableMobile',
+  'enable',
+  'enableSeconds',
+  'enableTime',
+  'errorHandler',
+  'formatDate',
+  'getWeek',
+  'hourIncrement',
+  'ignoredFocusElements',
+  'inline',
+  'locale',
+  'maxDate',
+  'maxTime',
+  'minDate',
+  'minTime',
+  'minuteIncrement',
+  'mode',
+  'monthSelectorType',
+  'nextArrow',
+  'noCalendar',
+  'now',
+  'parseDate',
+  'plugins',
+  'position',
+  'positionElement',
+  'prevArrow',
+  'secondIncrement',
+  'shorthandCurrentMonth',
+  'showMonths',
+  'static',
+  'time_24hr',
+  'weekNumbers',
+  'wrap'
+];
+
+/**
+ * Whether an attribute is one flatpickr reads an option from, e.g. `data-min-date` for `minDate`.
+ * Other data attributes, such as `data-testid`, mean nothing to it.
+ */
+export const isOptionAttribute = (attribute: string): boolean => {
+  if (!attribute.startsWith('data-')) return false;
+  // The name the browser gives the attribute in `dataset`, which is where flatpickr reads it.
+  const name = attribute
+    .slice(5)
+    .toLowerCase()
+    .replace(/-([a-z])/g, (_, letter: string) => letter.toUpperCase());
+  return OPTION_NAMES.includes(name);
+};
+
 /** Options whose functions decide what the days of the calendar look like. */
 const DRAWING_OPTIONS: readonly string[] = ['enable', 'disable', 'getWeek'];
 
@@ -167,6 +240,8 @@ type OptionsDiff =
       rulesChanged: boolean;
       /** Whether a function that decides what the days look like was replaced by another. */
       redraw: boolean;
+      /** Whether a function that decides which dates can be selected was replaced by another. */
+      ruleFunctionsChanged: boolean;
     };
 
 /**
@@ -196,11 +271,14 @@ export const diffOptions = (previous: OptionsType = {}, next: OptionsType = {}):
   );
   for (const key of parsingFirst) changes[key] = after[key];
 
+  const replaced = (key: string) => !changed.includes(key) && !isEqual(before[key], after[key], byReference);
+
   return {
     recreate: false,
     changes,
     rulesChanged: changed.some((key) => RULE_OPTIONS.includes(key)),
-    redraw: DRAWING_OPTIONS.some((key) => !changed.includes(key) && !isEqual(before[key], after[key], byReference))
+    redraw: DRAWING_OPTIONS.some(replaced),
+    ruleFunctionsChanged: RULE_FUNCTION_OPTIONS.some(replaced)
   };
 };
 
@@ -244,4 +322,36 @@ export const isSelected = (instance: Instance, value: DateTimePickerValue): bool
       return new Date(date).getTime() === selected.getTime();
     })
   );
+};
+
+/**
+ * Which of the dates in `value` the rules of the picker allow, as text to compare. It tells whether
+ * a rule function that was replaced, which an inline one is on every render, decides differently
+ * about the value than the one before it.
+ */
+export const getValidity = (instance: Instance, value: DateTimePickerValue | undefined): string => {
+  if (!hasDates(value)) return '';
+
+  const {config} = instance;
+  // A string holds a range or several dates, which flatpickr splits by mode.
+  const separators: Partial<Record<string, string>> = {
+    multiple: config.conjunction,
+    range: instance.l10n.rangeSeparator
+  };
+  const separator = separators[config.mode];
+  const parts = typeof value === 'string' && separator ? value.split(separator) : toArray(value);
+
+  // flatpickr has reported a date it cannot parse when the value was applied. Once is enough.
+  const {errorHandler} = config;
+  config.errorHandler = () => undefined;
+  try {
+    return parts
+      .map((part) => {
+        const date = instance.parseDate(part, undefined, true);
+        return date !== undefined && instance.isEnabled(date);
+      })
+      .join();
+  } finally {
+    config.errorHandler = errorHandler;
+  }
 };
