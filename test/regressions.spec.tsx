@@ -934,4 +934,31 @@ describe('review', () => {
 
     expect(instance.selectedDates.map((date) => date.getDate())).toEqual([10]);
   });
+
+  it('does not call a replaced formatDate with altFormat when there is no alternate input', () => {
+    const ref = createRef<DateTimePickerHandle>();
+    const formats: string[] = [];
+    const element = (prefix: string) => (
+      <DateTimePicker
+        ref={ref}
+        defaultValue="2020-01-02"
+        options={{
+          formatDate: (date, format) => {
+            formats.push(format);
+            return `${prefix}${date.getFullYear()}`;
+          }
+        }}
+      />
+    );
+    const {rerender} = render(element('a'));
+    formats.length = 0;
+
+    // The same output for `dateFormat`, so the comparison goes on to any other format.
+    rerender(element('a'));
+    expect(formats).not.toContain(instanceOf(ref).config.altFormat);
+
+    rerender(element('b'));
+    expect(instanceOf(ref).input.value).toBe('b2020');
+    expect(formats).not.toContain(instanceOf(ref).config.altFormat);
+  });
 });

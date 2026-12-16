@@ -267,8 +267,10 @@ export const DateTimePicker = forwardRef<DateTimePickerHandle | undefined, DateT
     const formatBefore = previous.options?.formatDate;
     const formatNow = props.options?.formatDate;
     if (formatBefore && formatNow && formatBefore !== formatNow) {
+      // Only with the formats flatpickr itself asks for: a formatter need not know the others.
       const {dateFormat, altFormat} = instance.config;
-      const differs = [dateFormat, altFormat].some(
+      const formats = instance.altInput ? [dateFormat, altFormat] : [dateFormat];
+      const differs = formats.some(
         (format) => getSelectionText(instance, format, formatBefore) !== getSelectionText(instance, format, formatNow)
       );
       if (differs) instance.updateValue();
