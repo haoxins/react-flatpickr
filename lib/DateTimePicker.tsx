@@ -10,6 +10,7 @@ import {
   isDelegated,
   isEqual,
   isSelected,
+  toArray,
   withoutHooks
 } from './options';
 import type {DateTimePickerHandle, DateTimePickerProps, InputProps, OptionsType} from './types';
@@ -46,20 +47,43 @@ const getInputProps = (props: DateTimePickerProps): InputProps => {
   return inputProps;
 };
 
+const getDataAttributes = (props: DateTimePickerProps): Record<string, unknown> => {
+  const attributes: Record<string, unknown> = {};
+  for (const [name, value] of Object.entries(props)) {
+    if (name.startsWith('data-')) attributes[name] = value;
+  }
+  return attributes;
+};
+
+const getClassNames = (className: string | undefined): string[] => (className ?? '').split(/\s+/).filter(Boolean);
+
 /**
- * Restores what flatpickr set up on the input and React may have overwritten or does not know of:
- * its class names, and the attributes it copied to the alternate input.
+ * Restores what flatpickr set up on the input and React may have overwritten, and passes the
+ * attributes flatpickr copied to the inputs it generated (the alternate input, and the native
+ * picker on mobile) on to them again.
  */
-const syncInput = (instance: Instance) => {
-  const {input, altInput} = instance;
+const syncInputs = (instance: Instance, previous: DateTimePickerProps, next: DateTimePickerProps) => {
+  const {input, altInput, mobileInput} = instance;
   input.classList.add('flatpickr-input');
   if (instance.isOpen) instance._input.classList.add('active');
 
-  if (altInput) {
-    altInput.placeholder = input.placeholder;
-    altInput.disabled = input.disabled;
-    altInput.required = input.required;
-  }
+  // An explicit `altInputClass` replaces the class names of the input rather than adding to them.
+  const classNameTargets = [next.options?.altInputClass ? undefined : altInput, mobileInput];
+  const removed = getClassNames(previous.className);
+  const added = getClassNames(next.className);
+
+  [altInput, mobileInput].forEach((generated) => {
+    if (!generated) return;
+    generated.placeholder = input.placeholder;
+    generated.disabled = input.disabled;
+    generated.required = input.required;
+    generated.tabIndex = input.tabIndex;
+
+    if (previous.className !== next.className && classNameTargets.includes(generated)) {
+      generated.classList.remove(...removed);
+      generated.classList.add(...added);
+    }
+  });
 };
 
 // createElement rather than JSX: the JSX runtime cannot be imported from native ES modules in
@@ -76,6 +100,8 @@ export const DateTimePicker = forwardRef<DateTimePickerHandle | undefined, DateT
   const selectionRef = useRef<Date[] | undefined>(undefined);
   // The text of the input while options are being applied, to tell whether that changed it.
   const textBeforeSetRef = useRef<string | null>(null);
+  // Whether the days of a closed calendar are out of date and need redrawing when it opens.
+  const staleDaysRef = useRef(false);
 
   useImperativeHandle(
     ref,
@@ -104,6 +130,7 @@ export const DateTimePicker = forwardRef<DateTimePickerHandle | undefined, DateT
 
     propsRef.current.onDestroy?.(instance);
     selectionRef.current = [...instance.selectedDates];
+    staleDaysRef.current = false;
     instance.destroy();
     instanceRef.current = undefined;
   }, []);
@@ -121,8 +148,17 @@ export const DateTimePicker = forwardRef<DateTimePickerHandle | undefined, DateT
         // what it was. Passing that on would let an `onValueUpdate` that sets state loop.
         if (hook === 'onValueUpdate' && dateStr === textBeforeSetRef.current) return;
 
-        const handlers = getHandlers(propsRef.current, hook);
-        if (hook === 'onClose' && handlers.length === 0) nodeRef.current?.blur?.();
+        if (hook === 'onOpen' && staleDaysRef.current) {
+          staleDaysRef.current = false;
+          this.redraw();
+        }
+
+        // Without handlers of its own, the picker falls back to the ones set for all pickers with
+        // `flatpickr.setDefaults`, which the delegate would otherwise hide.
+        const own = getHandlers(propsRef.current, hook);
+        const inherited = (flatpickr.defaultConfig as Record<string, Hook | Hook[] | undefined>)[hook];
+        const handlers = own ?? toArray(inherited);
+        if (hook === 'onClose' && !own?.length) nodeRef.current?.blur?.();
         if (handlers.length === 0) return;
 
         // flatpickr changes the time of a selected date by mutating it. Handlers get copies, so a
@@ -133,12 +169,17 @@ export const DateTimePicker = forwardRef<DateTimePickerHandle | undefined, DateT
       };
     });
 
-    // Passing the date as `defaultDate` stops flatpickr from parsing whatever text is in the input,
-    // which may have been formatted by a previous instance.
+    // A controlled value, or the selection of the instance this one replaces, goes in as
+    // `defaultDate`. That overrides the option of that name, and stops flatpickr from parsing
+    // whatever text is in the input, which may have been formatted by the previous instance.
     const isMultiple = options?.mode === 'multiple' || options?.mode === 'range';
     const previousSelection = isMultiple ? selectionRef.current : selectionRef.current?.slice(0, 1);
     const initialDate = value === undefined ? previousSelection : value;
-    if (hasDates(initialDate)) config.defaultDate = initialDate;
+    if (initialDate !== undefined) {
+      // flatpickr ignores a `defaultDate` that is falsy, which the timestamp 0 is.
+      const dates = toArray(hasDates(initialDate) ? initialDate : []);
+      config.defaultDate = dates.map((date) => (typeof date === 'number' ? new Date(date) : date));
+    }
 
     const instance = flatpickr(node, config as OptionsType);
     instanceRef.current = instance;
@@ -162,16 +203,26 @@ export const DateTimePicker = forwardRef<DateTimePickerHandle | undefined, DateT
     }
 
     const diff = diffOptions(previous.options, props.options);
-    if (diff.recreate || instance.element !== nodeRef.current) {
+    const node = nodeRef.current;
+    const optionsChanged = !diff.recreate && Object.keys(diff.changes).length > 0;
+    if (
+      diff.recreate ||
+      // The node, or with `wrap` the input inside it, is not the one flatpickr is attached to.
+      instance.element !== node ||
+      !node.contains(instance.input) ||
+      // flatpickr reads options from data attributes too, but only when it is created.
+      !isEqual(getDataAttributes(previous), getDataAttributes(props)) ||
+      // The native picker shown on mobile only gets its limits when it is created.
+      (optionsChanged && instance.isMobile)
+    ) {
       destroy();
       create();
       return;
     }
 
-    syncInput(instance);
+    syncInputs(instance, previous, props);
 
     // Options go first: the value may only be valid with them, e.g. a new `minDate`.
-    const optionsChanged = Object.keys(diff.changes).length > 0;
     if (optionsChanged) {
       textBeforeSetRef.current = instance.input.value;
       try {
@@ -181,11 +232,20 @@ export const DateTimePicker = forwardRef<DateTimePickerHandle | undefined, DateT
       }
     }
 
-    // The value is only applied when it changes, not on every render: flatpickr reports a change
-    // before the parent has stored it, and in range mode after the first of the two dates.
+    // A new rule function or day decorator only shows once the days are drawn again. `set` has just
+    // done that; otherwise do it now if they are on screen, or else when the calendar opens.
+    const dayHandlersChanged = !isEqual(getHandlers(previous, 'onDayCreate'), getHandlers(props, 'onDayCreate'));
+    if ((diff.redraw || dayHandlersChanged) && !optionsChanged) {
+      if (instance.isOpen || instance.config.inline) instance.redraw();
+      else staleDaysRef.current = true;
+    }
+
+    // The value is applied when it changes, not on every render: flatpickr reports a change before
+    // the parent has stored it, and in range mode after the first of the two dates. It is applied
+    // again when the rules for what can be selected change, as it may have become valid or invalid.
     const {value} = props;
     const valueChanged = !isEqual(previous.value, value);
-    if (value !== undefined && (valueChanged || optionsChanged) && !isSelected(instance, value)) {
+    if (value !== undefined && (diff.rulesChanged || (valueChanged && !isSelected(instance, value)))) {
       instance.setDate(value as DateValue, false);
     }
   });

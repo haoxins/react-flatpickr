@@ -37,12 +37,14 @@ const CREATE_ONLY_OPTIONS: readonly string[] = [
   'enableTime',
   'hourIncrement',
   'inline',
+  'locale',
   'minuteIncrement',
   'mode',
   'monthSelectorType',
   'nextArrow',
   'noCalendar',
   'prevArrow',
+  'showMonths',
   'static',
   'time_24hr',
   'weekNumbers',
@@ -55,7 +57,16 @@ const CREATE_ONLY_OPTIONS: readonly string[] = [
  */
 const UNSYNCED_OPTIONS: readonly string[] = ['plugins', 'defaultDate', 'now'];
 
-const toArray = <T>(value: T | T[] | null | undefined): T[] => {
+/** Options that decide how flatpickr reads the others, so they have to be applied first. */
+const PARSING_OPTIONS: readonly string[] = ['dateFormat', 'altFormat'];
+
+/** Options that decide which dates can be selected. */
+const RULE_OPTIONS: readonly string[] = ['minDate', 'maxDate', 'enable', 'disable'];
+
+/** Options whose functions decide what the days of the calendar look like. */
+const DRAWING_OPTIONS: readonly string[] = ['enable', 'disable', 'getWeek'];
+
+export const toArray = <T>(value: T | T[] | null | undefined): T[] => {
   if (value === null || value === undefined) return [];
   return Array.isArray(value) ? value : [value];
 };
@@ -119,17 +130,26 @@ export const delegateFunctions = (value: unknown, latest: () => unknown): unknow
   return value;
 };
 
-/** The handlers for a hook: the ones from `options` first, then the ones passed as props. */
-export const getHandlers = (props: DateTimePickerProps, hook: string): Hook[] => [
-  ...toArray(childOf(props.options, hook) as Hook | Hook[] | undefined),
-  ...toArray((PROP_HOOKS as readonly string[]).includes(hook) ? props[hook as keyof HookProps] : undefined)
-];
+/**
+ * The handlers the picker itself has for a hook: the ones from `options` first, then the ones passed
+ * as props. `undefined` when it has none, not even an empty list, so that handlers set with
+ * `flatpickr.setDefaults` apply.
+ */
+export const getHandlers = (props: DateTimePickerProps, hook: string): Hook[] | undefined => {
+  const fromOptions = childOf(props.options, hook) as Hook | Hook[] | undefined;
+  const fromProps = (PROP_HOOKS as readonly string[]).includes(hook) ? props[hook as keyof HookProps] : undefined;
+  if (fromOptions === undefined && fromProps === undefined) return undefined;
+  return [...toArray(fromOptions), ...toArray(fromProps)];
+};
 
-/** The options without hooks, which are delegated rather than handed to flatpickr. */
+/**
+ * The options to hand to flatpickr: without hooks, which are delegated, and without options set to
+ * `undefined`, which flatpickr would take as a value rather than fall back to its default.
+ */
 export const withoutHooks = (options: OptionsType = {}): Record<string, unknown> => {
   const result: Record<string, unknown> = {};
   for (const [key, value] of Object.entries(options)) {
-    if (!HOOKS.includes(key)) result[key] = value;
+    if (value !== undefined && !HOOKS.includes(key)) result[key] = value;
   }
   return result;
 };
@@ -137,42 +157,74 @@ export const withoutHooks = (options: OptionsType = {}): Record<string, unknown>
 /** Whether functions inside this option are delegated. Plugins have to reach flatpickr as they are. */
 export const isDelegated = (option: string): boolean => option !== 'plugins';
 
-type OptionsDiff = {recreate: true} | {recreate: false; changes: Record<string, unknown>};
+type OptionsDiff =
+  | {recreate: true}
+  | {
+      recreate: false;
+      /** The options to update on the instance, in the order to apply them. */
+      changes: Record<string, unknown>;
+      /** Whether the changes affect which dates can be selected. */
+      rulesChanged: boolean;
+      /** Whether a function that decides what the days look like was replaced by another. */
+      redraw: boolean;
+    };
 
 /**
- * Compares the options of two renders. Returns the options to update on the live instance, or
- * `recreate` when the difference cannot be applied in place.
+ * Compares the options of two renders. Returns what to update on the live instance, or `recreate`
+ * when the difference cannot be applied in place.
  */
 export const diffOptions = (previous: OptionsType = {}, next: OptionsType = {}): OptionsDiff => {
   const before = withoutHooks(previous);
   const after = withoutHooks(next);
-  const changes: Record<string, unknown> = {};
-  // Functions are delegated, so a new one in the same place is not a change. Dates are compared at
-  // the precision of flatpickr's time picker, so that an inline `new Date()` is not one either.
-  const comparison: Comparison = {ignoreFunctions: true, dateResolution: next.enableSeconds ? 1_000 : 60_000};
+  // Dates are compared at the precision of flatpickr's time picker, so that an inline `new Date()`
+  // is not a change. Functions are delegated, so a new one in the same place is not one either.
+  const byReference: Comparison = {dateResolution: next.enableSeconds ? 1_000 : 60_000};
+  const comparison: Comparison = {...byReference, ignoreFunctions: true};
 
   for (const key of Object.keys(before)) {
-    const removed = before[key] !== undefined && !(key in after);
-    if (removed && !UNSYNCED_OPTIONS.includes(key)) return {recreate: true};
+    if (!(key in after) && !UNSYNCED_OPTIONS.includes(key)) return {recreate: true};
   }
 
-  for (const key of Object.keys(after)) {
-    if (UNSYNCED_OPTIONS.includes(key) || isEqual(before[key], after[key], comparison)) continue;
-    if (CREATE_ONLY_OPTIONS.includes(key)) return {recreate: true};
-    changes[key] = after[key];
-  }
+  const changed = Object.keys(after).filter(
+    (key) => !UNSYNCED_OPTIONS.includes(key) && !isEqual(before[key], after[key], comparison)
+  );
+  if (changed.some((key) => CREATE_ONLY_OPTIONS.includes(key))) return {recreate: true};
 
-  return {recreate: false, changes};
+  const changes: Record<string, unknown> = {};
+  const parsingFirst = [...changed].sort(
+    (a, b) => Number(PARSING_OPTIONS.includes(b)) - Number(PARSING_OPTIONS.includes(a))
+  );
+  for (const key of parsingFirst) changes[key] = after[key];
+
+  return {
+    recreate: false,
+    changes,
+    rulesChanged: changed.some((key) => RULE_OPTIONS.includes(key)),
+    redraw: DRAWING_OPTIONS.some((key) => !changed.includes(key) && !isEqual(before[key], after[key], byReference))
+  };
 };
 
 /** Whether `value` holds at least one date. */
 export const hasDates = (value: DateTimePickerValue | undefined): value is NonNullable<DateTimePickerValue> =>
   value !== undefined && value !== null && value !== '' && !(Array.isArray(value) && value.length === 0);
 
-/** Whether flatpickr already has `value` selected, so that setting it again can be skipped. */
+/** The text flatpickr shows in the input for its current selection. */
+const getSelectionText = (instance: Instance): string => {
+  const {mode, enableTime, dateFormat, conjunction} = instance.config;
+  const texts = instance.selectedDates.map((date) => instance.formatDate(date, dateFormat));
+  return texts
+    .filter((text, index) => mode !== 'range' || enableTime || texts.indexOf(text) === index)
+    .join(mode === 'range' ? instance.l10n.rangeSeparator : conjunction);
+};
+
+/**
+ * Whether flatpickr already has `value` selected, so that setting it again can be skipped. This
+ * looks at the selection rather than at the text of the input, which may be a draft the user is
+ * typing or may have been written by React.
+ */
 export const isSelected = (instance: Instance, value: DateTimePickerValue): boolean => {
   if (!hasDates(value)) return instance.selectedDates.length === 0 && instance.input.value === '';
-  if (typeof value === 'string') return value === instance.input.value;
+  if (typeof value === 'string') return value === getSelectionText(instance);
 
   const dates = toArray(value);
   return (

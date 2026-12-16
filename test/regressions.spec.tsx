@@ -2,6 +2,7 @@ import {StrictMode, createRef, useState} from 'react';
 import {jest, expect, describe, it, afterEach} from '@jest/globals';
 import {act, fireEvent, render} from '@testing-library/react';
 import type {Instance} from 'flatpickr/dist/types/instance';
+import flatpickr from 'flatpickr';
 import type {Plugin} from 'flatpickr/dist/types/options';
 import DateTimePicker from '../lib';
 import type {DateTimePickerHandle} from '../lib';
@@ -558,5 +559,233 @@ describe('rendering', () => {
 
     unmount();
     expect(ref.current).toBeNull();
+  });
+});
+
+// Scenarios raised in review of https://github.com/haoxins/react-flatpickr/pull/267
+describe('review', () => {
+  const withMobileUserAgent = (run: () => void) => {
+    const userAgent = Object.getOwnPropertyDescriptor(window.navigator, 'userAgent');
+    Object.defineProperty(window.navigator, 'userAgent', {value: 'iPhone', configurable: true});
+    try {
+      run();
+    } finally {
+      if (userAgent) Object.defineProperty(window.navigator, 'userAgent', userAgent);
+      else delete (window.navigator as {userAgent?: string}).userAgent;
+    }
+  };
+
+  it('runs hooks set with flatpickr.setDefaults unless the picker has its own', () => {
+    const inherited = jest.fn();
+    const own = jest.fn();
+    const defaults = flatpickr.defaultConfig;
+    flatpickr.setDefaults({onChange: inherited});
+
+    try {
+      const first = createRef<DateTimePickerHandle>();
+      const second = createRef<DateTimePickerHandle>();
+      const third = createRef<DateTimePickerHandle>();
+      render(
+        <>
+          <DateTimePicker ref={first} />
+          <DateTimePicker ref={second} onChange={own} />
+          <DateTimePicker ref={third} options={{onChange: []}} />
+        </>
+      );
+
+      act(() => instanceOf(first).setDate('2020-01-01', true));
+      expect(inherited).toHaveBeenCalledTimes(1);
+
+      act(() => instanceOf(second).setDate('2020-01-01', true));
+      act(() => instanceOf(third).setDate('2020-01-01', true));
+      expect(inherited).toHaveBeenCalledTimes(1);
+      expect(own).toHaveBeenCalledTimes(1);
+    } finally {
+      flatpickr.defaultConfig = defaults;
+    }
+  });
+
+  it('keeps a cleared picker empty when it is recreated, despite defaultDate', () => {
+    const ref = createRef<DateTimePickerHandle>();
+    const {rerender} = render(<DateTimePicker ref={ref} options={{defaultDate: '2020-01-01'}} />);
+    expect(instanceOf(ref).input.value).toBe('2020-01-01');
+    act(() => instanceOf(ref).clear());
+
+    rerender(<DateTimePicker ref={ref} options={{defaultDate: '2020-01-01', weekNumbers: true}} />);
+
+    expect(instanceOf(ref).input.value).toBe('');
+    expect(instanceOf(ref).selectedDates).toHaveLength(0);
+  });
+
+  it('accepts the timestamp 0 as a value', () => {
+    const ref = createRef<DateTimePickerHandle>();
+    render(<DateTimePicker ref={ref} value={0} />);
+
+    expect(instanceOf(ref).selectedDates.map((date) => date.getTime())).toEqual([0]);
+  });
+
+  it('applies changed data attributes', () => {
+    const ref = createRef<DateTimePickerHandle>();
+    const {rerender} = render(<DateTimePicker ref={ref} data-min-date="2020-01-01" />);
+    expect(instanceOf(ref).config.minDate?.getFullYear()).toBe(2020);
+
+    rerender(<DateTimePicker ref={ref} data-min-date="2021-01-01" />);
+
+    expect(instanceOf(ref).config.minDate?.getFullYear()).toBe(2021);
+  });
+
+  it('applies showMonths to a picker without a calendar', () => {
+    const ref = createRef<DateTimePickerHandle>();
+    const options = {noCalendar: true, enableTime: true};
+    const {rerender} = render(<DateTimePicker ref={ref} options={{...options, showMonths: 1}} />);
+
+    rerender(<DateTimePicker ref={ref} options={{...options, showMonths: 2}} />);
+
+    expect(instanceOf(ref).config.showMonths).toBe(2);
+  });
+
+  it('follows a replaced input inside a wrapper', () => {
+    const ref = createRef<DateTimePickerHandle>();
+    const element = (key: string) => (
+      <DateTimePicker ref={ref} value="2020-01-01" options={{wrap: true}}>
+        <input key={key} data-input />
+      </DateTimePicker>
+    );
+    const {container, rerender} = render(element('a'));
+
+    rerender(element('b'));
+
+    const input = container.querySelector('input') as HTMLInputElement;
+    expect(instanceOf(ref).input).toBe(input);
+    expect(input.value).toBe('2020-01-01');
+  });
+
+  it('parses a changed date limit with the date format that changed with it', () => {
+    const ref = createRef<DateTimePickerHandle>();
+    const {rerender} = render(<DateTimePicker ref={ref} options={{minDate: '2020-02-01', dateFormat: 'Y-m-d'}} />);
+
+    rerender(<DateTimePicker ref={ref} options={{minDate: '01/03/2020', dateFormat: 'd/m/Y'}} />);
+
+    expect(instanceOf(ref).config.minDate?.getMonth()).toBe(2);
+    expect(instanceOf(ref).config.minDate?.getDate()).toBe(1);
+  });
+
+  it('drops a controlled value that a changed rule disables', () => {
+    const ref = createRef<DateTimePickerHandle>();
+    const {rerender} = render(<DateTimePicker ref={ref} value="2020-01-10" options={{disable: ['2020-01-01']}} />);
+    expect(instanceOf(ref).input.value).toBe('2020-01-10');
+
+    rerender(<DateTimePicker ref={ref} value="2020-01-10" options={{disable: ['2020-01-10']}} />);
+
+    expect(instanceOf(ref).input.value).toBe('');
+    expect(instanceOf(ref).selectedDates).toHaveLength(0);
+  });
+
+  it('keeps a range that is being picked when an unrelated option changes', () => {
+    const ref = createRef<DateTimePickerHandle>();
+    const value = [new Date(2020, 0, 1), new Date(2020, 0, 5)];
+    const {rerender} = render(<DateTimePicker ref={ref} value={value} options={{mode: 'range', position: 'auto'}} />);
+    const instance = instanceOf(ref);
+    act(() => instance.open());
+    const day = Array.from(instance.days.querySelectorAll<HTMLElement>('.flatpickr-day')).find(
+      (element) => element.textContent === '20' && !element.classList.contains('prevMonthDay')
+    ) as HTMLElement;
+    fireEvent.click(day);
+    expect(instance.selectedDates).toHaveLength(1);
+
+    rerender(<DateTimePicker ref={ref} value={value} options={{mode: 'range', position: 'above'}} />);
+
+    expect(instanceOf(ref)).toBe(instance);
+    expect(instance.selectedDates).toHaveLength(1);
+    expect(instance.selectedDates[0].getDate()).toBe(20);
+  });
+
+  it('recreates the instance when the locale changes', () => {
+    const ref = createRef<DateTimePickerHandle>();
+    const {rerender} = render(<DateTimePicker ref={ref} options={{enableTime: true, locale: {time_24hr: false}}} />);
+    const instance = instanceOf(ref);
+    expect(instance.amPM).toBeDefined();
+
+    rerender(<DateTimePicker ref={ref} options={{enableTime: true, locale: {time_24hr: true}}} />);
+
+    expect(instanceOf(ref)).not.toBe(instance);
+    expect(instanceOf(ref).amPM).toBeUndefined();
+  });
+
+  it('treats an option set to undefined as removed', () => {
+    const ref = createRef<DateTimePickerHandle>();
+    const {rerender} = render(<DateTimePicker ref={ref} options={{disable: ['2020-01-01'], minDate: undefined}} />);
+    expect(instanceOf(ref).config.disable).toHaveLength(1);
+
+    rerender(<DateTimePicker ref={ref} options={{disable: undefined, minDate: undefined}} />);
+
+    expect(instanceOf(ref).config.disable).toHaveLength(0);
+  });
+
+  it('redraws the days when a rule function changes', () => {
+    const ref = createRef<DateTimePickerHandle>();
+    const element = (blocked: number) => (
+      <DateTimePicker ref={ref} value="2020-01-01" options={{disable: [(date) => date.getDate() === blocked]}} />
+    );
+    const disabledDays = () =>
+      Array.from(instanceOf(ref).days.querySelectorAll('.flatpickr-disabled:not(.prevMonthDay):not(.nextMonthDay)'))
+        .map((day) => day.textContent)
+        .join();
+    const {rerender} = render(element(10));
+    expect(disabledDays()).toBe('10');
+
+    // While closed the days are left alone until the calendar opens.
+    rerender(element(11));
+    act(() => instanceOf(ref).open());
+    expect(disabledDays()).toBe('11');
+
+    // While open they are redrawn right away.
+    rerender(element(12));
+    expect(disabledDays()).toBe('12');
+  });
+
+  it('applies a string value to a custom input that already shows it', () => {
+    const ref = createRef<DateTimePickerHandle>();
+    const element = (value: string) => (
+      <DateTimePicker
+        ref={ref}
+        value={value}
+        render={({value}, inputRef) => <input ref={inputRef} value={value} readOnly />}
+      />
+    );
+    const {rerender} = render(element('2020-01-01'));
+
+    rerender(element('2021-02-03'));
+
+    expect(instanceOf(ref).selectedDates[0].getFullYear()).toBe(2021);
+  });
+
+  it('keeps the alternate input in step with className and tabIndex', () => {
+    const ref = createRef<DateTimePickerHandle>();
+    const {rerender} = render(<DateTimePicker ref={ref} options={{altInput: true}} className="a keep" tabIndex={1} />);
+    const altInput = instanceOf(ref).altInput as HTMLInputElement;
+    const owned = Array.from(altInput.classList).filter((name) => name !== 'a' && name !== 'keep');
+
+    rerender(<DateTimePicker ref={ref} options={{altInput: true}} className="b keep" tabIndex={2} />);
+
+    expect(altInput.tabIndex).toBe(2);
+    expect(Array.from(altInput.classList).sort()).toEqual([...owned, 'b', 'keep'].sort());
+  });
+
+  it('keeps the native picker on mobile in step with the props', () => {
+    withMobileUserAgent(() => {
+      const ref = createRef<DateTimePickerHandle>();
+      const {rerender} = render(<DateTimePicker ref={ref} placeholder="a" options={{minDate: '2020-01-01'}} />);
+      const mobileInput = instanceOf(ref).mobileInput as HTMLInputElement;
+      expect(mobileInput).toBeDefined();
+
+      rerender(<DateTimePicker ref={ref} placeholder="b" disabled options={{minDate: '2020-01-01'}} />);
+      expect(instanceOf(ref).mobileInput).toBe(mobileInput);
+      expect(mobileInput.placeholder).toBe('b');
+      expect(mobileInput.disabled).toBe(true);
+
+      rerender(<DateTimePicker ref={ref} placeholder="b" disabled options={{minDate: '2021-01-01'}} />);
+      expect(instanceOf(ref).mobileInput?.min).toBe('2021-01-01');
+    });
   });
 });
