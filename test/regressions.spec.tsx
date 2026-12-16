@@ -961,4 +961,32 @@ describe('review', () => {
     expect(instanceOf(ref).input.value).toBe('b2020');
     expect(formats).not.toContain(instanceOf(ref).config.altFormat);
   });
+
+  it('reads a string value again when dateFormat changes', () => {
+    const ref = createRef<DateTimePickerHandle>();
+    const element = (dateFormat: string, value: string | string[] | Date) => (
+      <DateTimePicker ref={ref} value={value} options={{dateFormat}} />
+    );
+    const selected = () => instanceOf(ref).selectedDates.map((date) => `${date.getMonth() + 1}-${date.getDate()}`);
+    const {rerender} = render(element('d/m/Y', '01/02/2020'));
+    const instance = instanceOf(ref);
+    expect(selected()).toEqual(['2-1']);
+
+    rerender(element('m/d/Y', '01/02/2020'));
+    expect(instanceOf(ref)).toBe(instance);
+    expect(selected()).toEqual(['1-2']);
+    expect(instance.input.value).toBe('01/02/2020');
+
+    rerender(element('d/m/Y', ['01/02/2020']));
+    rerender(element('m/d/Y', ['01/02/2020']));
+    expect(selected()).toEqual(['1-2']);
+
+    // A date is the same date in any format, so the selection is left as it is.
+    const date = new Date(2020, 5, 7);
+    rerender(element('m/d/Y', date));
+    const setDate = jest.spyOn(instance, 'setDate');
+    rerender(element('d/m/Y', date));
+    expect(setDate).not.toHaveBeenCalled();
+    expect(instance.input.value).toBe('07/06/2020');
+  });
 });

@@ -9,6 +9,7 @@ import {
   getSelectionText,
   getValidity,
   hasDates,
+  hasText,
   isDelegated,
   isEqual,
   isOptionAttribute,
@@ -283,14 +284,16 @@ export const DateTimePicker = forwardRef<DateTimePickerHandle | undefined, DateT
     // value: an inline one is new on every render.
     const {value} = props;
     const valueChanged = !isEqual(previous.value, value);
-    const rulesTouched = valueChanged || diff.rulesChanged || diff.ruleFunctionsChanged;
+    // Text is a different date in another format, so it is read again. A `Date` is not.
+    const reparse = diff.parsingChanged && hasText(value);
+    const rulesTouched = valueChanged || reparse || diff.rulesChanged || diff.ruleFunctionsChanged;
     const validity = value !== undefined && rulesTouched ? getValidity(instance, value) : validityRef.current;
     const validityChanged = !valueChanged && validity !== validityRef.current;
     validityRef.current = validity;
 
     if (
       value !== undefined &&
-      (diff.rulesChanged || validityChanged || (valueChanged && !isSelected(instance, value)))
+      (diff.rulesChanged || reparse || validityChanged || (valueChanged && !isSelected(instance, value)))
     ) {
       instance.setDate(value as DateValue, false);
     }

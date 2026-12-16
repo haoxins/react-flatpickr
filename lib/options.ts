@@ -242,6 +242,8 @@ type OptionsDiff =
       redraw: boolean;
       /** Whether a function that decides which dates can be selected was replaced by another. */
       ruleFunctionsChanged: boolean;
+      /** Whether the changes affect how a date given as text is read. */
+      parsingChanged: boolean;
     };
 
 /**
@@ -278,7 +280,8 @@ export const diffOptions = (previous: OptionsType = {}, next: OptionsType = {}):
     changes,
     rulesChanged: changed.some((key) => RULE_OPTIONS.includes(key)),
     redraw: DRAWING_OPTIONS.some(replaced),
-    ruleFunctionsChanged: RULE_FUNCTION_OPTIONS.some(replaced)
+    ruleFunctionsChanged: RULE_FUNCTION_OPTIONS.some(replaced),
+    parsingChanged: changed.includes('dateFormat')
   };
 };
 
@@ -347,11 +350,16 @@ export const getValidity = (instance: Instance, value: DateTimePickerValue | und
   try {
     return parts
       .map((part) => {
-        const date = instance.parseDate(part, undefined, true);
-        return date !== undefined && instance.isEnabled(date);
+        // With its time, as flatpickr does for a date that is being selected.
+        const date = instance.parseDate(part);
+        return date !== undefined && instance.isEnabled(date, false);
       })
       .join();
   } finally {
     config.errorHandler = errorHandler;
   }
 };
+
+/** Whether `value` holds a date given as text, which is read with the `dateFormat` of the picker. */
+export const hasText = (value: DateTimePickerValue | undefined): boolean =>
+  toArray(value).some((date) => typeof date === 'string' && date !== '');
