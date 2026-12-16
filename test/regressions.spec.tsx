@@ -788,4 +788,50 @@ describe('review', () => {
       expect(instanceOf(ref).mobileInput?.min).toBe('2021-01-01');
     });
   });
+
+  it('rewrites the input text when a replaced formatDate formats the selection differently', () => {
+    const ref = createRef<DateTimePickerHandle>();
+    const onValueUpdate = jest.fn();
+    const element = (prefix: string) => (
+      <DateTimePicker
+        ref={ref}
+        defaultValue="2020-01-02"
+        onValueUpdate={onValueUpdate}
+        options={{altInput: true, formatDate: (date, format) => `${prefix}|${format}|${date.getFullYear()}`}}
+      />
+    );
+    const {rerender} = render(element('a'));
+    const instance = instanceOf(ref);
+    expect(instance.input.value).toBe('a|Y-m-d|2020');
+    onValueUpdate.mockClear();
+
+    // The same output from a new function leaves the text, e.g. a draft being typed, alone.
+    const altInput = instance.altInput as HTMLInputElement;
+    altInput.value = 'draft';
+    rerender(element('a'));
+    expect(altInput.value).toBe('draft');
+    expect(onValueUpdate).not.toHaveBeenCalled();
+
+    rerender(element('b'));
+    expect(instance.input.value).toBe('b|Y-m-d|2020');
+    expect(altInput.value).toBe('b|F j, Y|2020');
+    expect(instance.selectedDates).toHaveLength(1);
+    expect(onValueUpdate).toHaveBeenCalledTimes(1);
+  });
+
+  it('keeps an input that flatpickr has hidden as it is when re-rendered', () => {
+    const ref = createRef<DateTimePickerHandle>();
+    const element = <DateTimePicker ref={ref} name="date" defaultValue="2020-01-02" options={{altInput: true}} />;
+    const {rerender} = render(element);
+    const instance = instanceOf(ref);
+    expect(instance.input.type).toBe('hidden');
+
+    act(() => instance.setDate('2021-03-04', true));
+    rerender(element);
+    rerender(<DateTimePicker ref={ref} name="date" defaultValue="2020-01-02" options={{altInput: true}} />);
+
+    expect(instance.input.type).toBe('hidden');
+    expect(instance.input.value).toBe('2021-03-04');
+    expect(instance.altInput?.value).toBe('March 4, 2021');
+  });
 });

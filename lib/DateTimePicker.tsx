@@ -6,6 +6,7 @@ import {
   delegateFunctions,
   diffOptions,
   getHandlers,
+  getSelectionText,
   hasDates,
   isDelegated,
   isEqual,
@@ -66,6 +67,15 @@ const syncInputs = (instance: Instance, previous: DateTimePickerProps, next: Dat
   const {input, altInput, mobileInput} = instance;
   input.classList.add('flatpickr-input');
   if (instance.isOpen) instance._input.classList.add('active');
+
+  // flatpickr hides the input when it generates one to show in its place. React 19 sets `type` back
+  // on every render, and the text of a hidden input is its `value` attribute, which React sets back
+  // to `defaultValue`.
+  if (altInput || mobileInput) {
+    if (input.type !== 'hidden') input.type = 'hidden';
+    const text = getSelectionText(instance);
+    if (input.value !== text) input.value = text;
+  }
 
   // An explicit `altInputClass` replaces the class names of the input rather than adding to them.
   const classNameTargets = [next.options?.altInputClass ? undefined : altInput, mobileInput];
@@ -238,6 +248,19 @@ export const DateTimePicker = forwardRef<DateTimePickerHandle | undefined, DateT
     if ((diff.redraw || dayHandlersChanged) && !optionsChanged) {
       if (instance.isOpen || instance.config.inline) instance.redraw();
       else staleDaysRef.current = true;
+    }
+
+    // A replaced `formatDate` is picked up the next time flatpickr writes the text. Write it now if
+    // the new function formats the selection differently, and only then: with an inline function
+    // this runs on every render, and must not overwrite what is being typed.
+    const formatBefore = previous.options?.formatDate;
+    const formatNow = props.options?.formatDate;
+    if (formatBefore && formatNow && formatBefore !== formatNow) {
+      const {dateFormat, altFormat} = instance.config;
+      const differs = [dateFormat, altFormat].some(
+        (format) => getSelectionText(instance, format, formatBefore) !== getSelectionText(instance, format, formatNow)
+      );
+      if (differs) instance.updateValue();
     }
 
     // The value is applied when it changes, not on every render: flatpickr reports a change before

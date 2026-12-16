@@ -208,10 +208,19 @@ export const diffOptions = (previous: OptionsType = {}, next: OptionsType = {}):
 export const hasDates = (value: DateTimePickerValue | undefined): value is NonNullable<DateTimePickerValue> =>
   value !== undefined && value !== null && value !== '' && !(Array.isArray(value) && value.length === 0);
 
-/** The text flatpickr shows in the input for its current selection. */
-const getSelectionText = (instance: Instance): string => {
-  const {mode, enableTime, dateFormat, conjunction} = instance.config;
-  const texts = instance.selectedDates.map((date) => instance.formatDate(date, dateFormat));
+/**
+ * The text flatpickr shows for its current selection: in the input by default, or with another
+ * `format` (e.g. `altFormat`) or another `formatDate` function.
+ */
+export const getSelectionText = (
+  instance: Instance,
+  format: string = instance.config.dateFormat,
+  formatDate?: OptionsType['formatDate']
+): string => {
+  const {mode, enableTime, conjunction} = instance.config;
+  const texts = instance.selectedDates.map((date) =>
+    formatDate ? formatDate(date, format, instance.l10n) : instance.formatDate(date, format)
+  );
   return texts
     .filter((text, index) => mode !== 'range' || enableTime || texts.indexOf(text) === index)
     .join(mode === 'range' ? instance.l10n.rangeSeparator : conjunction);
