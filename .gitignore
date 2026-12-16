@@ -7,3 +7,5 @@ build/
 .DS_Store
 .idea/
 *.tsbuildinfo
+test-results/
+playwright-report/
