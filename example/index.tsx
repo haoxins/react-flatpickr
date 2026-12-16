@@ -109,6 +109,15 @@ const App: React.FC = () => {
       </div>
       <div className="flatpickr-container">
         <div className="title">
+          <a href="https://flatpickr.js.org/examples/#human-friendly-dates" target="_blank">
+            Human-friendly dates
+          </a>
+          &nbsp; in an alternate input
+        </div>
+        <Flatpickr name="birthday" defaultValue="2016-11-11" options={{altInput: true}} onChange={onChange} />
+      </div>
+      <div className="flatpickr-container">
+        <div className="title">
           <a href="https://flatpickr.js.org/examples/#mindate-and-maxdate" target="_blank">
             Set minDate
           </a>
