@@ -1,97 +1,74 @@
 [![NPM version][npm-img]][npm-url]
 [![License][license-img]][license-url]
-[![Dependency status][david-img]][david-url]
 
 # react-flatpickr
 
-[Flatpickr](https://github.com/chmln/flatpickr) for React.
+[flatpickr](https://flatpickr.js.org) for React.
 
 ## Table of contents
 
 - [Installation](#installation)
 - [Usage](#usage)
-- [Basic props](#basic-props)
-  - [defaultValue](#defaultValue)
-  - [value](#value)
-  - [children](#children)
-  - [className](#className)
+- [Props](#props)
 - [Event handlers](#event-handlers)
-- [Advanced props](#advanced-props)
+- [Custom input](#custom-input)
+- [flatpickr instance](#flatpickr-instance)
+- [How props are applied](#how-props-are-applied)
+- [Themes](#themes)
 - [Troubleshooting](#troubleshooting)
+- [Development](#development)
 
 ## Installation
 
-This package can be install with `yarn` or `npm`
-
-`npm`
-
 ```bash
-npm install --save react-flatpickr
+npm install react-flatpickr
 ```
 
-`yarn`
-
-```bash
-yarn add react-flatpickr
-```
+React 16.8 or later is required.
 
 ## Usage
 
 ```jsx
-// Keep in mind that these are the styles from flatpickr package
-// See troubleshooting section in case you have problems importing the styles
+import { useState } from "react";
+import Flatpickr from "react-flatpickr";
 
+// The styles come from the flatpickr package.
 import "flatpickr/dist/themes/material_green.css";
 
-import Flatpickr from "react-flatpickr";
-import { Component } from "react";
+export default function App() {
+  const [date, setDate] = useState(new Date());
 
-class App extends Component {
-  constructor() {
-    super();
-
-    this.state = {
-      date: new Date()
-    };
-  }
-
-  render() {
-    const { date } = this.state;
-    return (
-      <Flatpickr
-        data-enable-time
-        value={date}
-        onChange={([date]) => {
-          this.setState({ date });
-        }}
-      />
-    );
-  }
+  return (
+    <Flatpickr
+      value={date}
+      options={{ enableTime: true }}
+      onChange={([selected]) => setDate(selected)}
+    />
+  );
 }
 ```
 
-## Basic props
+## Props
+
+Any other prop, such as `className`, `placeholder` or `disabled`, is passed to the `input`.
+
+### value
+
+> `string | Date | number | array | null` | optional
+
+The selected date, or dates in `range` and `multiple` mode. The picker shows the new value whenever this prop changes, without calling `onChange`.
 
 ### defaultValue
 
 > `string` | optional
 
-This is the default value that will be passed to the inner input
-
-### value
-
-> `string || array || object || number` | optional
-
-Same as below
+The initial text of the input, for when you do not control the selection with `value`.
 
 ### options
 
-> `Object` | optional
+> `object` | optional
 
-- `Flatpickr options`: you can pass all `Flatpickr parameters` [here](https://flatpickr.js.org/options).
-- All `Flatpickr` [hooks][hooks] can be passed within this option too.
-
-_*Example*_:
+The [flatpickr options](https://flatpickr.js.org/options). [Hooks](https://flatpickr.js.org/events/#hooks) can be passed here too.
 
 ```jsx
 <Flatpickr options={{ minDate: "2017-01-01" }} />
@@ -101,132 +78,116 @@ _*Example*_:
 
 > `node` | optional
 
-This option is closely related with the [wrap option](https://flatpickr.js.org/examples/#flatpickr-external-elements) from `Flatpickr`, please refer to the former link for more information.
+The elements for flatpickr's [wrap option](https://flatpickr.js.org/examples/#flatpickr--external-elements). They are rendered inside a `div.flatpickr` when `options.wrap` is set.
 
-### className
-
-> `string` | optional
-
-Custom className that will be applied to the inner `input` element. In case you need to modify the rendered `input` styles this is the `prop` you should use.
+```jsx
+<Flatpickr options={{ wrap: true }}>
+  <input type="text" data-input />
+  <button type="button" data-toggle>Toggle</button>
+  <button type="button" data-clear>Clear</button>
+</Flatpickr>
+```
 
 ## Event handlers
 
-The following `props` are provided in order to customize the `Flatpickr's functions` default behaviour. Please refer to the [Events & Hooks section](https://flatpickr.js.org/events/) from `Flatpickr` library.
+These props take a function, or an array of functions, with the signature `(selectedDates, dateStr, instance)`. See flatpickr's [events](https://flatpickr.js.org/events/).
 
-### onChange
+- `onChange`
+- `onOpen`
+- `onClose`
+- `onMonthChange`
+- `onYearChange`
+- `onReady`
+- `onValueUpdate`
+- `onDayCreate`
 
-> `function` | optional
+A handler passed as a prop runs after the handlers for the same hook in `options`.
 
-### onOpen: function
+`selectedDates` holds copies of the dates, so they are safe to keep in state.
 
-> `function` | optional
+Two more callbacks receive the flatpickr instance:
 
-### onClose: function
+- `onCreate`, right after the instance is created
+- `onDestroy`, right before it is destroyed
 
-> `function` | optional
+## Custom input
 
-### onMonthChange: function
-
-> `function` | optional
-
-### onYearChange: function
-
-> `function` | optional
-
-### onReady: function
-
-> `function` | optional
-
-### onValueUpdate: function
-
-> `function` | optional
-
-### onDayCreate: function
-
-> `function` | optional
-
-### onDestroy: function
-
-> `function` | optional
-
-## Advanced props
-
-### render prop
-
-> `function` | optional
-
-Use this `prop` if you want to `render` your custom component, this is a [Render props pattern](https://reactjs.org/docs/render-props.html).
-
-_Example usage_:
+Use the `render` prop to render your own element. It receives the props meant for the input and a ref for the element flatpickr should attach to.
 
 ```jsx
-  import React from 'react';
-  import Flatpickr from 'react-flatpickr';
-
-  const CustomInput = ({ value, defaultValue, inputRef, ...props }) => {
-    return <input {...props} defaultValue={defaultValue} ref={inputRef} />;
-  };
-
-  export default function App {
-    return (
-      <Flatpickr
-        render={
-          ({defaultValue, value, ...props}, ref) => {
-            return <CustomInput defaultValue={defaultValue} inputRef={ref} />
-          }
-        }
-      />
-    )
-  }
+<Flatpickr
+  defaultValue="2024-01-01"
+  render={({ defaultValue, value, ...props }, ref) => (
+    <CustomInput {...props} defaultValue={defaultValue} inputRef={ref} />
+  )}
+/>
 ```
 
-### flatpickr instance
+## flatpickr instance
 
-You can directly manipulate the [`flatpickr` instance](https://flatpickr.js.org/instance-methods-properties-elements/) using the `flatpickr` property on the component.
+A ref on the component exposes the [flatpickr instance](https://flatpickr.js.org/instance-methods-properties-elements/) as `flatpickr`.
 
-_Example_:
+```jsx
+import { useRef } from "react";
+import Flatpickr from "react-flatpickr";
 
-```js
-  import React, { useRef } from "react";
-  import Flatpickr from "react-flatpickr";
+export default function App() {
+  const fp = useRef(null);
 
-  import "flatpickr/dist/flatpickr.css";
-
-  export default function App() {
-    const fp = useRef(null);
-
-    return (
-      <div>
-        <Flatpickr ref={fp} />
-        <button
-          type="button"
-          onClick={() => {
-            if (!fp?.current?.flatpickr) return;
-            fp.current.flatpickr.clear();
-          }}
-        >
-          Clear
-        </button>
-      </div>
-    );
-  }
+  return (
+    <div>
+      <Flatpickr ref={fp} />
+      <button type="button" onClick={() => fp.current?.flatpickr?.clear()}>
+        Clear
+      </button>
+    </div>
+  );
+}
 ```
+
+## How props are applied
+
+The component creates one flatpickr instance and keeps it for as long as it is mounted. There is no need to memoize `options` or the event handlers.
+
+- Event handlers and functions inside `options`, such as `formatDate` or a `disable` rule, are looked up when flatpickr calls them, so the latest ones always run. When a `disable`, `enable` or `onDayCreate` function is replaced, the days are redrawn and a controlled `value` is applied again if the new rule decides differently about it, and when a new `formatDate` formats the selection differently, the input text is rewritten.
+- Changed options are applied to the instance with [`set`](https://flatpickr.js.org/instance-methods-properties-elements/). Options are compared by value, and dates to the minute, so inline objects, arrays and `new Date()` do not count as changes.
+- Options that flatpickr only reads when it is created, such as `mode`, `enableTime`, `inline`, `static`, `altInput`, `allowInput`, `locale` and `wrap`, replace the instance when they change. So does removing an option, or changing a `data-*` attribute that flatpickr reads as an option. A replaced instance keeps its selection, closes its calendar and calls `onDestroy` and `onCreate` again.
+- `plugins`, `defaultDate` and `now` are only read when the instance is created.
+- A picker without a handler of its own for a hook uses the one set with `flatpickr.setDefaults`.
 
 ## Themes
 
-Please import themes directly from the `flatpickr` dependency.
+Import themes from the `flatpickr` dependency, for example `flatpickr/dist/themes/airbnb.css`.
+
+`flatpickr` is installed as an alias of [flatpickr-ce](https://github.com/colinli007/flatpickr-ce), a maintained drop-in replacement, so `flatpickr/...` imports resolve to it.
 
 ## Troubleshooting
 
-#### Help, the Date Picker doesn't have any styling!
+#### The date picker has no styling
 
-> In most cases, you should just be able to `import 'flatpickr/dist/themes/airbnb.css'`, but in some cases npm or yarn may install `flatpickr` in `node_modules/react-flatpickr/node_modules/flatpickr`. If that happens, removing your `node_modules` dir and reinstalling should put flatpickr in the root `node_modules` dir, or you can import from `react-flatpickr/node_modules/flatpickr` manually.
+Import a stylesheet, such as `flatpickr/dist/flatpickr.css` or one of the themes. If the import cannot be resolved, your package manager may have installed `flatpickr` under `node_modules/react-flatpickr/node_modules`. Reinstalling your dependencies usually hoists it; otherwise import from `react-flatpickr/node_modules/flatpickr`.
 
-#### The Date Picker closes after a value is selected
+#### The date picker closes after a value is selected
 
-This occurs due to the date picker being created and destroyed on each render. To avoid this, you need
-to ensure that any props and options that are passed in are memoized with `useMemo`. You should also
-ensure that your event handlers have stable references by wrapping them in `useCallback`.
+Versions up to 4.0.11 re-created the picker when `options` or a handler changed between renders. Upgrade, or memoize them with `useMemo` and `useCallback`.
+
+#### The calendar stays in place when its container scrolls
+
+flatpickr appends the calendar to `document.body`. Inside a modal or another scrolling container, set `static: true`, or point `appendTo` at an element inside it.
+
+## Development
+
+```bash
+npm install
+npm test          # jest
+npm run test:e2e  # Playwright, in Chromium, Firefox and WebKit (first run: npx playwright install)
+npm run test:e2e -- --project '*-firefox'  # one browser
+npm run lint      # eslint
+npm run build     # type-check, then bundle to build/
+npm run examples  # example page on http://localhost:3000
+```
+
+TypeScript is pinned to 5.9: with TypeScript 6 the bundled type declarations come out empty.
 
 ## License
 
@@ -234,12 +195,5 @@ MIT
 
 [npm-img]: https://img.shields.io/npm/v/react-flatpickr.svg?style=flat-square
 [npm-url]: https://npmjs.org/package/react-flatpickr
-[travis-img]: https://img.shields.io/travis/coderhaoxin/react-flatpickr.svg?style=flat-square
-[travis-url]: https://travis-ci.org/coderhaoxin/react-flatpickr
-[codecov-img]: https://img.shields.io/codecov/c/github/coderhaoxin/react-flatpickr.svg?style=flat-square
-[codecov-url]: https://codecov.io/github/coderhaoxin/react-flatpickr?branch=master
 [license-img]: https://img.shields.io/badge/license-MIT-green.svg?style=flat-square
 [license-url]: http://opensource.org/licenses/MIT
-[david-img]: https://img.shields.io/david/coderhaoxin/react-flatpickr.svg?style=flat-square
-[david-url]: https://david-dm.org/coderhaoxin/react-flatpickr
-[hooks]: https://chmln.github.io/flatpickr/events/#hooks

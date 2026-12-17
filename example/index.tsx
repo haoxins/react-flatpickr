@@ -2,7 +2,7 @@ import React, {useState, useRef, useCallback, useMemo} from 'react';
 import {createRoot} from 'react-dom/client';
 import flatpickr from 'flatpickr';
 
-import Flatpickr from '../lib/index.js';
+import Flatpickr from '../lib';
 
 import 'flatpickr/dist/themes/material_green.css';
 import './index.css';
@@ -18,6 +18,7 @@ const App: React.FC = () => {
   const [range, setRange] = useState<Date[]>([new Date()]);
   const [startDate, setStartDate] = useState<Date>(new Date());
   const [endDate, setEndDate] = useState<Date>(new Date());
+  const [meeting, setMeeting] = useState<Date>(new Date());
   const [handler, setHandler] = useState<(dates: Date[]) => void>(() => (dates: Date[]) => {
     console.log('initial handler', dates);
   });
@@ -93,6 +94,27 @@ const App: React.FC = () => {
       <div className="flatpickr-container">
         <div className="title">Enabled time</div>
         <Flatpickr value={value} onChange={(_, str: string) => console.info(str)} options={sharedOptions} />
+      </div>
+      <div className="flatpickr-container">
+        <div className="title">Controlled value with inline options and 12-hour time</div>
+        <Flatpickr
+          value={meeting}
+          onChange={([date]) => setMeeting(date)}
+          options={{enableTime: true, dateFormat: 'Y-m-d h:i K'}}
+        />
+        <dl>
+          <dt>Selected</dt>
+          <dd id="meeting">{meeting?.toString()}</dd>
+        </dl>
+      </div>
+      <div className="flatpickr-container">
+        <div className="title">
+          <a href="https://flatpickr.js.org/examples/#human-friendly-dates" target="_blank">
+            Human-friendly dates
+          </a>
+          &nbsp; in an alternate input
+        </div>
+        <Flatpickr name="birthday" defaultValue="2016-11-11" options={{altInput: true}} onChange={onChange} />
       </div>
       <div className="flatpickr-container">
         <div className="title">

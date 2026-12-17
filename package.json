@@ -1,6 +1,6 @@
 {
   "name": "react-flatpickr",
-  "version": "4.0.11",
+  "version": "4.1.0",
   "description": "flatpickr for React",
   "exports": {
     ".": {
@@ -18,13 +18,17 @@
   "types": "./build/react-flatpickr.d.ts",
   "main": "./build/react-flatpickr.cjs",
   "module": "./build/react-flatpickr.js",
+  "sideEffects": false,
   "scripts": {
-    "lint": "eslint --quiet --fix lib test types",
-    "format": "prettier --config .prettierrc --write 'lib/*.{ts,tsx}' 'example/*' 'test/*.{ts,tsx}' 'types/*.ts'",
-    "build": "tsc -b && vite build",
-    "test": "jest --config=jest.config.ts --env=jsdom",
-    "test:watch": "jest --config=jest.config.ts --watch --env=jsdom",
-    "test:coverage": "jest --config=jest.config.ts --coverage --env=jsdom",
+    "lint": "eslint lib test example e2e",
+    "lint:fix": "eslint --fix lib test example e2e",
+    "format": "prettier --config .prettierrc --write 'lib/*.{ts,tsx}' 'example/*' 'test/*.{ts,tsx}'",
+    "typecheck": "tsc",
+    "build": "tsc && vite build",
+    "test": "jest",
+    "test:watch": "jest --watch",
+    "test:coverage": "jest --coverage",
+    "test:e2e": "playwright test",
     "prepublishOnly": "npm run build",
     "examples": "vite --port 3000 --open",
     "prepare": "husky"
@@ -49,30 +53,22 @@
     "flatpickr": "npm:flatpickr-ce@^4.7.0"
   },
   "devDependencies": {
-    "@babel/cli": "^7.26.4",
     "@babel/core": "^7.26.10",
-    "@babel/eslint-parser": "^7.26.5",
-    "@babel/plugin-proposal-decorators": "^7.25.9",
-    "@babel/plugin-proposal-do-expressions": "^7.25.9",
-    "@babel/plugin-proposal-export-default-from": "^7.25.9",
-    "@babel/plugin-proposal-function-bind": "^7.25.9",
-    "@babel/plugin-proposal-function-sent": "^7.25.9",
-    "@babel/plugin-proposal-pipeline-operator": "^7.26.7",
-    "@babel/plugin-proposal-throw-expressions": "^7.25.9",
     "@babel/preset-env": "^7.26.9",
     "@babel/preset-react": "^7.26.3",
     "@babel/preset-typescript": "^7.27.0",
     "@eslint/js": "^9.19.0",
     "@jest/globals": "^29.7.0",
+    "@playwright/test": "^1.66.0",
     "@testing-library/jest-dom": "^6.6.3",
     "@testing-library/react": "^16.2.0",
+    "@types/node": "^26.6.12",
     "@types/react": "^19.1.0",
+    "@types/react-dom": "^19.1.0",
     "@vitejs/plugin-react": "^4.3.4",
     "babel-jest": "^29.7.0",
-    "css-loader": "^7.1.2",
     "eslint": "^9.23.0",
-    "eslint-plugin-react": "^7.37.4",
-    "eslint-plugin-ts-react-hooks": "^1.0.4",
+    "eslint-plugin-react-hooks": "^7.1.1",
     "globals": "^16.0.0",
     "husky": "^9.1.7",
     "jest": "^29.7.0",
@@ -81,12 +77,12 @@
     "prettier": "^3.5.3",
     "react": "^19.1.0",
     "react-dom": "^19.1.0",
-    "ts-node": "^10.9.2",
+    "typescript": "~5.9.3",
     "typescript-eslint": "^8.29.1",
     "vite": "^6.2.3",
     "vite-plugin-dts": "^4.5.3"
   },
   "peerDependencies": {
-    "react": ">= 16 <= 19"
+    "react": "^16.8.0 || ^17.0.0 || ^18.0.0 || ^19.0.0"
   }
 }

@@ -1,4 +1,4 @@
-import React, {Ref} from 'react';
+import {Ref} from 'react';
 import {jest, expect, describe, it} from '@jest/globals';
 import {fireEvent, render} from '@testing-library/react';
 import DateTimePicker from '../lib';
@@ -47,7 +47,7 @@ describe('react-flatpickr', () => {
 
   describe('#render', () => {
     it('is possible to provide a custom input', () => {
-      function MaskedInput({defaultValue, innerRef}: {defaultValue: any; innerRef: Ref<HTMLInputElement> | undefined}) {
+      function MaskedInput({defaultValue, innerRef}: {defaultValue?: string; innerRef: Ref<HTMLInputElement>}) {
         return <input defaultValue={defaultValue} ref={innerRef} />;
       }
 
