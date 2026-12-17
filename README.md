@@ -180,7 +180,8 @@ flatpickr appends the calendar to `document.body`. Inside a modal or another scr
 ```bash
 npm install
 npm test          # jest
-npm run test:e2e  # Playwright, in Chromium (first run: npx playwright install chromium)
+npm run test:e2e  # Playwright, in Chromium, Firefox and WebKit (first run: npx playwright install)
+npm run test:e2e -- --project '*-firefox'  # one browser
 npm run lint      # eslint
 npm run build     # type-check, then bundle to build/
 npm run examples  # example page on http://localhost:3000
