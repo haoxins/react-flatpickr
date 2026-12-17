@@ -1035,4 +1035,29 @@ describe('review', () => {
     expect(fromProp).toHaveBeenCalledTimes(1);
     expect(fromPlugin).toHaveBeenCalledTimes(1);
   });
+
+  it('does not show a plugin a text that the value puts back straight away', () => {
+    const ref = createRef<DateTimePickerHandle>();
+    const seen: string[] = [];
+    const plugin: Plugin = (instance) => {
+      instance.config.onValueUpdate.push((_, text) => seen.push(text));
+      return {};
+    };
+    const plugins = [plugin];
+    const element = (dateFormat: string, value: string | Date) => (
+      <DateTimePicker ref={ref} value={value} options={{dateFormat, plugins}} />
+    );
+    const {rerender} = render(element('d/m/Y', '01/02/2020'));
+    seen.length = 0;
+
+    rerender(element('m/d/Y', '01/02/2020'));
+    expect(instanceOf(ref).input.value).toBe('01/02/2020');
+    expect(seen).toEqual([]);
+
+    const date = new Date(2020, 5, 7);
+    rerender(element('m/d/Y', date));
+    seen.length = 0;
+    rerender(element('d/m/Y', date));
+    expect(seen).toEqual(['07/06/2020']);
+  });
 });

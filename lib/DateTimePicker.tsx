@@ -112,11 +112,6 @@ export const DateTimePicker = forwardRef<DateTimePickerHandle | undefined, DateT
   const propsRef = useRef(props);
   // The selection of a destroyed instance, handed to its replacement.
   const selectionRef = useRef<Date[] | undefined>(undefined);
-  // Set while a render is being applied to the instance: the text of the input before that, and
-  // whether flatpickr reported a value update meanwhile.
-  const reconcilingRef = useRef<{text: string; updated: boolean} | null>(null);
-  // The delegate this component gave flatpickr for `onValueUpdate`, to report a held update with.
-  const reportValueUpdateRef = useRef<Hook | undefined>(undefined);
   // Whether the days of a closed calendar are out of date and need redrawing when it opens.
   const staleDaysRef = useRef(false);
   // Which dates of the controlled value the rules allowed when it was last looked at.
@@ -163,15 +158,6 @@ export const DateTimePicker = forwardRef<DateTimePickerHandle | undefined, DateT
 
     HOOKS.forEach((hook) => {
       config[hook] = function (this: Instance, ...[selectedDates, dateStr, ...args]: Parameters<Hook>) {
-        // Applying options always makes flatpickr report a value update, even when the text is
-        // what it was, or is about to be put back by the value. Those are held back, and one is
-        // reported afterwards if the text did change. Passing each on would also let an
-        // `onValueUpdate` that sets state loop.
-        if (hook === 'onValueUpdate' && reconcilingRef.current) {
-          reconcilingRef.current.updated = true;
-          return;
-        }
-
         if (hook === 'onOpen' && staleDaysRef.current) {
           staleDaysRef.current = false;
           this.redraw();
@@ -210,7 +196,6 @@ export const DateTimePicker = forwardRef<DateTimePickerHandle | undefined, DateT
       config.defaultDate = dates.map((date) => (typeof date === 'number' ? new Date(date) : date));
     }
 
-    reportValueUpdateRef.current = config.onValueUpdate as Hook;
     const instance = flatpickr(node, config as OptionsType);
     instanceRef.current = instance;
 
@@ -256,8 +241,18 @@ export const DateTimePicker = forwardRef<DateTimePickerHandle | undefined, DateT
     // Whether a new `formatDate` rewrote the text. Comparing texts cannot tell for an input that
     // flatpickr has hidden, which was just rewritten above.
     let reformatted = false;
-    const reconciling = {text: instance.input.value, updated: false};
-    reconcilingRef.current = reconciling;
+    // Applying options always makes flatpickr report a value update, even when the text is what it
+    // was, or is about to be put back by the value. Passing each on would show handlers and plugins
+    // a text that does not last, and let an `onValueUpdate` that sets state loop. So the updates
+    // are held back while this render is applied, and one is reported after it if the text changed.
+    const text = instance.input.value;
+    const onValueUpdate = instance.config.onValueUpdate;
+    let updated = false;
+    instance.config.onValueUpdate = [
+      () => {
+        updated = true;
+      }
+    ];
     try {
       // Options go first: the value may only be valid with them, e.g. a new `minDate`.
       if (optionsChanged) instance.set(delegate(diff.changes) as OptionsType);
@@ -309,12 +304,11 @@ export const DateTimePicker = forwardRef<DateTimePickerHandle | undefined, DateT
         instance.setDate(value as DateValue, false);
       }
     } finally {
-      reconcilingRef.current = null;
+      instance.config.onValueUpdate = onValueUpdate;
     }
 
-    if (reconciling.updated && (reformatted || instance.input.value !== reconciling.text)) {
-      // Only to the handlers of this component: flatpickr has already called those of plugins.
-      reportValueUpdateRef.current?.call(instance, instance.selectedDates, instance.input.value, instance);
+    if (updated && (reformatted || instance.input.value !== text)) {
+      onValueUpdate.forEach((hook) => hook.call(instance, instance.selectedDates, instance.input.value, instance));
     }
   });
 
